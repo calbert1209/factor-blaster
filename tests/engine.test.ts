@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildRunSummary,
   createRunState,
+  startResumeCountdown,
   stepRun,
   submitFactorPair,
 } from '../src/engine';
@@ -55,6 +56,10 @@ describe('engine', () => {
     expect(res.state.multiplier).toBe(2);
     expect(res.state.score).toBe(20);
     expect(res.state.lasers).toHaveLength(1);
+    expect(res.state.lasers[0].multiplier).toBe(2);
+    expect(res.state.hitCallouts).toHaveLength(1);
+    expect(res.state.hitCallouts[0].text).toBe('3 × 4 = 12');
+    expect(res.state.hitCallouts[0].pointsText).toBe('+20');
     expect(res.state.particles.length).toBeGreaterThanOrEqual(12);
     expect(res.state.particles.length).toBeLessThanOrEqual(60);
     expect(res.profile.trickyFacts[0].count).toBe(1);
@@ -63,7 +68,7 @@ describe('engine', () => {
   it('handles Soft Miss with step-down streak, 1100ms banner, no shield loss, and no trickyFact record', () => {
     const profile = createDefaultProfile();
     const state = {
-      ...createRunState('full'),
+      ...createRunState('custom'),
       streak: 10,
       multiplier: 4 as const,
       asteroids: [withAsteroid(24, 0.5, 1)],
@@ -91,14 +96,14 @@ describe('engine', () => {
     expect(res.state.asteroids).toHaveLength(1);
   });
 
-  it('decrements shields on impact, resets streak, records trickyFacts, and triggers gameOver at 0', () => {
+  it('decrements shields on impact, resets streak, shows factor hint, records trickyFacts, and triggers gameOver at 0', () => {
     let profile = createDefaultProfile();
     let state = {
       ...createRunState('core'),
       shields: 1 as const,
       streak: 8,
       multiplier: 3 as const,
-      asteroids: [{ ...withAsteroid(56, 0.998, 1), speedNormPerSec: 0.2 }],
+      asteroids: [{ ...withAsteroid(56, 0.998, 1), sampleFactors: [7, 8] as [number, number], speedNormPerSec: 0.2 }],
     };
 
     const res = stepRun(state, profile, 50, () => 0.5, '2026-12-26T00:00:00.000Z');
@@ -107,15 +112,47 @@ describe('engine', () => {
     expect(res.state.shields).toBe(0);
     expect(res.state.streak).toBe(0);
     expect(res.state.multiplier).toBe(1);
+    expect(res.state.banner?.text).toBe('Missed 56 (7 × 8)');
+    expect(res.state.banner?.ttlMs).toBe(1300);
     expect(res.state.runMissedCounts).toEqual({ 56: 1 });
     expect(res.profile.trickyFacts).toEqual([
       { product: 56, count: 1, lastMissedAt: '2026-12-26T00:00:00.000Z' },
     ]);
   });
 
+  it('tracks high score in custom tier only when all 11 rows are enabled', () => {
+    const fullCustom = createRunState('custom', [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(fullCustom.tracksHighScore).toBe(true);
+
+    const subsetCustom = createRunState('custom', [7]);
+    expect(subsetCustom.tracksHighScore).toBe(false);
+    const summary = buildRunSummary({ ...subsetCustom, score: 500 }, 100);
+    expect(summary.tracksHighScore).toBe(false);
+    expect(summary.isNewHighScore).toBe(false);
+  });
+
+  it('freezes simulation and ignores taps during resume countdown', () => {
+    const profile = createDefaultProfile();
+    const active = {
+      ...createRunState('starter'),
+      asteroids: [withAsteroid(12, 0.5, 1)],
+    };
+    const counting = startResumeCountdown(active);
+    expect(counting.resumeCountdownMs).toBe(1500);
+
+    const ignored = submitFactorPair(counting, profile, 3, 4, LAYOUT);
+    expect(ignored.outcome).toBe('ignored');
+    expect(ignored.state.asteroids).toHaveLength(1);
+
+    const stepped = stepRun(counting, profile, 50, () => 0.5);
+    expect(stepped.state.resumeCountdownMs).toBe(1450);
+    expect(stepped.state.asteroids[0].yNorm).toBe(0.5);
+    expect(stepped.state.elapsedMs).toBe(0);
+  });
+
   it('builds run summary with top 3 missed facts sorted descending', () => {
     const state = {
-      ...createRunState('full'),
+      ...createRunState('custom'),
       score: 180,
       blastedCount: 9,
       bestStreak: 6,

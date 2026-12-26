@@ -1,20 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import {
+  LEGACY_STORAGE_KEY,
   MAX_PROFILES,
   MAX_TRICKY_FACTS,
   STORAGE_KEY,
   createDefaultState,
   decrementTrickyFact,
   deleteProfile,
+  isFullCustomRows,
   loadState,
   parsePersistedState,
   recordTrickyMiss,
+  sanitizeCustomRows,
   sanitizeName,
   saveState,
+  updateCustomRows,
   updateHighScore,
   upsertProfile,
   type StorageLike,
 } from '../src/storage';
+import { ALL_TABLE_ROWS } from '../src/types';
 
 function createMemoryStorage(initial?: Record<string, string>): StorageLike {
   const map = new Map(Object.entries(initial ?? {}));
@@ -29,11 +34,11 @@ function createMemoryStorage(initial?: Record<string, string>): StorageLike {
 describe('storage', () => {
   it('falls back silently on missing, malformed, or wrong-version storage', () => {
     expect(loadState(createMemoryStorage()).profiles[0].name).toBe('Player 1');
-    expect(loadState(createMemoryStorage({ [STORAGE_KEY]: '{bad json' })).schemaVersion).toBe(1);
+    expect(loadState(createMemoryStorage({ [STORAGE_KEY]: '{bad json' })).schemaVersion).toBe(2);
     expect(
       loadState(
         createMemoryStorage({
-          [STORAGE_KEY]: JSON.stringify({ schemaVersion: 2, profiles: [] }),
+          [STORAGE_KEY]: JSON.stringify({ schemaVersion: 3, profiles: [] }),
         }),
       ).profiles,
     ).toHaveLength(1);
@@ -79,7 +84,7 @@ describe('storage', () => {
 
   it('repairs invalid activeProfileId and filters non-composite trickyFacts', () => {
     const raw = JSON.stringify({
-      schemaVersion: 1,
+      schemaVersion: 2,
       activeProfileId: 'missing',
       selectedTier: 'starter',
       muted: true,
@@ -88,7 +93,8 @@ describe('storage', () => {
           id: 'p1',
           name: 'Sam',
           avatar: 'comet',
-          highScores: { starter: 100, core: 20, full: 0 },
+          highScores: { starter: 100, core: 20, custom: 0 },
+          customRows: [8, 7, 7, 99, 1],
           trickyFacts: [
             { product: 13, count: 5, lastMissedAt: '2026-12-26T00:00:00.000Z' },
             { product: 24, count: 2, lastMissedAt: '2026-12-26T00:00:00.000Z' },
@@ -99,7 +105,76 @@ describe('storage', () => {
     });
     const parsed = parsePersistedState(raw);
     expect(parsed?.activeProfileId).toBe('p1');
+    expect(parsed?.profiles[0].customRows).toEqual([7, 8]);
     expect(parsed?.profiles[0].trickyFacts.map((e) => e.product)).toEqual([24]);
+  });
+
+  it('migrates v1 storage to v2 without mutating the v1 key', () => {
+    const v1Payload = JSON.stringify({
+      schemaVersion: 1,
+      activeProfileId: 'p1',
+      selectedTier: 'full',
+      muted: false,
+      profiles: [
+        {
+          id: 'p1',
+          name: 'Leo',
+          avatar: 'rocket',
+          highScores: { starter: 50, core: 120, full: 300 },
+          trickyFacts: [{ product: 56, count: 2, lastMissedAt: '2026-12-26T00:00:00.000Z' }],
+          createdAt: '2026-12-26T00:00:00.000Z',
+        },
+      ],
+    });
+    const store = createMemoryStorage({
+      [STORAGE_KEY]: '{corrupt v2',
+      [LEGACY_STORAGE_KEY]: v1Payload,
+    });
+    const loaded = loadState(store);
+    expect(loaded.schemaVersion).toBe(2);
+    expect(loaded.selectedTier).toBe('custom');
+    expect(loaded.profiles[0].highScores.custom).toBe(300);
+    expect(loaded.profiles[0].customRows).toEqual([...ALL_TABLE_ROWS]);
+    expect(loaded.profiles[0].trickyFacts).toHaveLength(1);
+    expect(store.getItem(LEGACY_STORAGE_KEY)).toBe(v1Payload);
+  });
+
+  it('edits an existing profile without losing scores, customRows, or trickyFacts', () => {
+    let state = createDefaultState();
+    const id = state.profiles[0].id;
+    state = {
+      ...state,
+      profiles: [
+        {
+          ...state.profiles[0],
+          highScores: { starter: 40, core: 90, custom: 200 },
+          customRows: [7, 8],
+          trickyFacts: [{ product: 56, count: 3, lastMissedAt: '2026-12-26T00:00:00.000Z' }],
+        },
+      ],
+    };
+    const updated = upsertProfile(state, { id, name: 'Nora', avatar: 'ufo' });
+    expect(updated).not.toBeNull();
+    expect(updated!.profiles).toHaveLength(1);
+    expect(updated!.profiles[0].name).toBe('Nora');
+    expect(updated!.profiles[0].avatar).toBe('ufo');
+    expect(updated!.profiles[0].highScores).toEqual({ starter: 40, core: 90, custom: 200 });
+    expect(updated!.profiles[0].customRows).toEqual([7, 8]);
+    expect(updated!.profiles[0].trickyFacts).toHaveLength(1);
+  });
+
+  it('guards customRows against empty updates and detects full rows', () => {
+    let state = createDefaultState();
+    const id = state.profiles[0].id;
+    expect(isFullCustomRows(state.profiles[0].customRows)).toBe(true);
+    expect(sanitizeCustomRows([])).toEqual([...ALL_TABLE_ROWS]);
+
+    state = updateCustomRows(state, id, [9, 7, 7]);
+    expect(state.profiles[0].customRows).toEqual([7, 9]);
+    expect(isFullCustomRows(state.profiles[0].customRows)).toBe(false);
+
+    const unchanged = updateCustomRows(state, id, []);
+    expect(unchanged.profiles[0].customRows).toEqual([7, 9]);
   });
 
   it('disallows deleting the last remaining profile', () => {

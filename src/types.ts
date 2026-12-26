@@ -1,4 +1,8 @@
-export type TierId = 'starter' | 'core' | 'full';
+export type TierId = 'starter' | 'core' | 'custom';
+
+export const ALL_TABLE_ROWS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
+
+export type TableRow = (typeof ALL_TABLE_ROWS)[number];
 
 export interface TierConfig {
   readonly id: TierId;
@@ -26,9 +30,9 @@ export const TIER_CONFIGS: Record<TierId, TierConfig> = {
     baseFallSpeedPxPerSec: 38,
     baseSpawnIntervalMs: 3300,
   },
-  full: {
-    id: 'full',
-    label: 'Full (2–12)',
+  custom: {
+    id: 'custom',
+    label: 'Custom (2–12)',
     minFactor: 2,
     maxFactor: 12,
     baseFallSpeedPxPerSec: 40,
@@ -77,6 +81,18 @@ export interface LaserShot {
   toY: number;
   ttlMs: number;
   maxTtlMs: 180;
+  multiplier: 1 | 2 | 3 | 4;
+}
+
+export interface HitCallout {
+  id: number;
+  text: string;
+  pointsText: string;
+  x: number;
+  y: number;
+  ttlMs: number;
+  maxTtlMs: 850;
+  multiplier: 1 | 2 | 3 | 4;
 }
 
 export interface Particle {
@@ -99,6 +115,8 @@ export interface FeedbackBanner {
 
 export interface RunState {
   tier: TierId;
+  customRows: TableRow[];
+  tracksHighScore: boolean;
   wave: number;
   score: number;
   blastedCount: number;
@@ -108,8 +126,10 @@ export interface RunState {
   shields: 0 | 1 | 2 | 3;
   elapsedMs: number;
   spawnTimerMs: number;
+  resumeCountdownMs: number;
   asteroids: Asteroid[];
   lasers: LaserShot[];
+  hitCallouts: HitCallout[];
   particles: Particle[];
   banner: FeedbackBanner | null;
   selectedFactors: [number] | [];
@@ -121,6 +141,8 @@ export interface RunState {
 
 export interface RunSummary {
   tier: TierId;
+  tracksHighScore: boolean;
+  customRows?: TableRow[];
   score: number;
   previousHighScore: number;
   isNewHighScore: boolean;
@@ -142,12 +164,13 @@ export interface KidProfile {
   name: string;
   avatar: AvatarId;
   highScores: Record<TierId, number>;
+  customRows: TableRow[];
   trickyFacts: TrickyFactEntry[];
   createdAt: string;
 }
 
-export interface PersistedStateV1 {
-  schemaVersion: 1;
+export interface PersistedStateV2 {
+  schemaVersion: 2;
   activeProfileId: string;
   selectedTier: TierId;
   muted: boolean;

@@ -1,155 +1,120 @@
-# Factor Blaster — File-by-File Implementation Plan (`PLAN.md`)
+# Factor Blaster — v2 File-by-File Implementation Plan (`PLAN.md`)
 
-Ordered implementation plan derived from [`docs/PRD.md`](PRD.md) and [`docs/SPEC.md`](SPEC.md). Zero runtime dependencies (`dependencies: {}`); dev/build/test tooling is `typescript`, `vite`, and `vitest`.
+Ordered implementation plan for the **v2 iteration**, derived from [`docs/PRD.md`](PRD.md), [`docs/SPEC.md`](SPEC.md), and [`docs/adr/0006-custom-tier-storage-v2-and-profile-ux.md`](adr/0006-custom-tier-storage-v2-and-profile-ux.md). *(v1 is implemented and preserved in git history.)*
 
----
-
-## Step 1 — Project Scaffold & Build Tooling
-
-1. **Create `package.json`**
-   - Scripts: `dev` (`vite`), `build` (`tsc --noEmit && vite build`), `preview` (`vite preview`), `test` (`vitest run`), `typecheck` (`tsc --noEmit`).
-   - `dependencies: {}`; `devDependencies`: `typescript`, `vite`, `vitest`.
-2. **Create `tsconfig.json`**
-   - Strict mode (`strict: true`, `noUnusedLocals: true`, `noUnusedParameters: true`, `noEmit: true`), `target: "ES2022"`, `moduleResolution: "bundler"`, `lib: ["ES2022", "DOM", "DOM.Iterable"]`.
-3. **Create `vite.config.ts`**
-   - Base Vite config with a tiny `closeBundle` hook (or virtual manifest injection) that writes the exact list of built `dist/` asset paths + build timestamp into `dist/sw.js` so offline precaching covers content-hashed bundles.
-4. **Create `index.html`**
-   - Viewport meta (`width=device-width, initial-scale=1, viewport-fit=cover`), theme color, manifest link, `#app` mount point, and `<script type="module" src="/src/main.ts">`.
-- **Verify:** `npm install && npm run typecheck`
-
-## Step 2 — Domain Types & Pure Core Logic (Test-First)
-
-5. **Create `src/types.ts`**
-   - Exact types & constants from `SPEC.md`: `TierId`, `TierConfig`, `TIER_CONFIGS`, `AvatarId`, `ScreenState`, `Asteroid`, `LaserShot`, `Particle`, `FeedbackBanner`, `RunState`, `RunSummary`, `TrickyFactEntry`, `KidProfile`, `PersistedStateV1`.
-6. **Create `src/math.ts`**
-   - Precomputed tier product pools (`starter`: 10, `core`: 30, `full`: 50) with canonical `sampleFactors`.
-   - `evaluatePair(a, b)` → `{ product }`, `isValidFactorForTier(n, tier)`, `findLowestMatchingAsteroid(asteroids, product)`.
-7. **Create `src/scoring.ts`**
-   - `streakToMultiplier(streak)` (`0–2 → 1`, `3–5 → 2`, `6–9 → 3`, `10+ → 4`).
-   - `stepDownStreak(streak)` (`×4 → 6`, `×3 → 3`, `×2 → 0`, `×1 → 0`).
-   - `computeScoreDelta(multiplier)` (`10 * multiplier`), `computeWave(blastedCount)` (`floor(blastedCount / 8) + 1`).
-8. **Create `src/spawner.ts`**
-   - `maxConcurrentForWave(wave)` (`min(4, 1 + ceil(wave / 2))`), `spawnIntervalForWave(tier, wave)`, `fallSpeedForWave(tier, wave)`.
-   - `pickWeightedProduct(pool, activeProducts, trickyFacts, rng)` — forbids on-screen duplicates, applies `1 + min(count, 4) * 0.75` weight, returns `null` if pool exhausted.
-   - `pickSpawnX(existingAsteroids, rng)` — 8 attempts in `[0.12, 0.88]` with `≥ 0.22` top spacing.
-9. **Create `src/storage.ts`**
-   - Key `factor-blaster:v1`, `MAX_PROFILES = 6`, `MAX_TRICKY_FACTS = 20`, name trim/clamp (`1–12` chars).
-   - Hand-written runtime validator (`parsePersistedState`) for `schemaVersion: 1`.
-   - `loadState()` / `saveState()` with `try/catch` for `SecurityError`, `QuotaExceededError`, and malformed JSON (silent in-memory fallback).
-   - Helpers: `upsertProfile`, `deleteProfile` (blocks deleting last slot), `recordTrickyMiss`, `decrementTrickyFact`, `updateHighScore`.
-10. **Create `tests/math.test.ts`, `tests/scoring.test.ts`, `tests/spawner.test.ts`, `tests/storage.test.ts`**
-    - Cover tier pools, out-of-tier checks, square pairs, streak step-down, duplicate avoidance, adaptive weighting, corrupt/blocked `localStorage`, profile cap (6), last-profile deletion guard, and `trickyFacts` eviction (20).
-- **Verify:** `npm test && npm run typecheck`
-
-## Step 3 — Game Simulation Loop (DOM-Free)
-
-11. **Create `src/engine.ts`**
-    - Pure-logic `createRunState(tier)` and `stepRun(state, profile, dtMs, rng)`:
-      - Clamps `dtMs` to `[0, 50]`.
-      - Advances asteroids, lasers (`180ms`), particles (capped `≤ 60`), banner (`1100ms` for miss), and `screenShakeMs`.
-      - Handles shield-loss impacts (`yNorm >= 1`): decrements shield, resets streak/multiplier, updates `runMissedCounts` & `trickyFacts`, triggers summary at `0` shields.
-      - Handles spawning with empty-sky clamp (`spawnTimerMs <= 350ms`).
-    - `submitFactorPair(state, profile, a, b, layout)`: auto-locks lowest match, spawns laser + particles, updates score/streak/wave, decrements `trickyFacts`, or emits Soft Miss banner + step-down streak without locking input.
-    - `buildRunSummary(state, previousHighScore)` returning top 1–3 missed products with `sampleFactors`.
-12. **Create `tests/engine.test.ts`**
-    - Verify `dt` clamping, hit vs Soft Miss transitions, shield-loss game over, empty-sky fast spawn, and `RunSummary` ordering.
-- **Verify:** `npm test && npm run typecheck`
-
-## Step 4 — Audio, Haptics & Canvas Renderer
-
-13. **Create `src/audio.ts`**
-    - Lazy `AudioContext` created/unlocked on first user tap inside `try/catch`.
-    - Synthesized Web Audio SFX with gentle gain envelopes: `playTap()`, `playHit()`, `playMiss()`, `playShieldBreak()`, `playWaveUp()`.
-    - Respects `muted` flag; optional-chained `navigator.vibrate?.(...)` helpers for hit (`15ms`), miss (`[25, 40, 25]`), and impact (`60ms`).
-14. **Create `src/renderer.ts`**
-    - HTML5 Canvas renderer sized via `ResizeObserver` with `devicePixelRatio` capped at `2`.
-    - Renders deep indigo starfield, rotating chunky Product Asteroids with crisp centered labels, blaster turret aimed at last shot, neon laser beams, explosion particles, screen shake offset, and floating banners (`a × b = product`, `Wave N`, shield hit).
-- **Verify:** `npm run typecheck`
-
-## Step 5 — UI, Styling & App Wiring
-
-15. **Create `src/styles.css`**
-    - Mobile-first `100dvh` portrait layout, `env(safe-area-inset-top/bottom)`, `touch-action: manipulation` on Factor Pad, ≥44px min button height, fixed 4×3 grid, dimmed disabled out-of-tier keys, slot shake animation (`220ms`), combo glow, retro arcade palette, and short-landscape rotate notice (`innerHeight < 420 && innerWidth > innerHeight`).
-16. **Create `src/ui.ts`**
-    - DOM builders/updaters for: Menu (kid slot switcher/creator/deleter up to 6, tier picker `Starter`/`Core`/`Full`, Play button, mute toggle), HUD bar (avatar/name, score, multiplier badge, 3 shields, pause/mute), Factor Display Slots + fixed 4×3 Factor Pad (`2–12` + `Clear`), Pause overlay, and Post-run Summary card (score, best streak, high-score badge, 1–3 tricky facts, Play Again / Menu).
-17. **Create `src/main.ts`**
-    - Connects `storage`, `engine`, `renderer`, `audio`, and `ui`.
-    - Owns `requestAnimationFrame` loop (stops on pause/menu/summary), `visibilitychange` + `window.blur` auto-pause, `Escape` desktop pause toggle, and SW registration (silent on failure).
-- **Verify:** `npm run typecheck && npm run build`
-
-## Step 6 — PWA Offline Assets & Final Checks
-
-18. **Create `public/manifest.webmanifest` and icons (`public/icon-192.png`, `public/icon-512.png`)**
-    - `display: "standalone"`, `orientation: "portrait"`, indigo theme/background color, matching icons.
-19. **Create `public/sw.js`**
-    - Cache-first precaching of built assets using the build-injected asset list & version name.
-    - Purges old caches on `activate`; **no** `skipWaiting()` / `clients.claim()` so updates activate on next launch without interrupting a Run.
-20. **Final verification pass**
-    - Check gzipped JS+CSS bundle size is `< 50 KB` and `dependencies` in `package.json` is empty.
-- **Verify:** `npm test && npm run typecheck && npm run build && ls -lh dist/assets`
+Constraints remain unchanged: zero runtime dependencies (`dependencies: {}`), `< 50 KB` gzipped JS+CSS total bundle, `≤ 16.6ms` frame budget, and DOM-free pure modules (`math.ts`, `scoring.ts`, `spawner.ts`, `storage.ts`, `engine.ts`).
 
 ---
 
-**Total files:** 20 (plus 4 unit test files included in Steps 2–3, so 24 files including tests).
+## Step 1 — Shared Contracts (`V2-T1`)
+
+1. **Update `src/types.ts`**
+   - Replace `'full'` with `'custom'` in `TierId` and `TIER_CONFIGS` (`label: 'Custom (2–12)'`).
+   - Add `ALL_TABLE_ROWS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const` and `TableRow`.
+   - Add `HitCallout` (`id`, `text`, `pointsText`, `x`, `y`, `ttlMs`, `maxTtlMs: 850`, `multiplier`).
+   - Add `multiplier: 1 | 2 | 3 | 4` to `LaserShot`.
+   - Add `customRows: TableRow[]`, `tracksHighScore: boolean`, `resumeCountdownMs: number`, and `hitCallouts: HitCallout[]` to `RunState`.
+   - Add `tracksHighScore: boolean` and optional `customRows?: TableRow[]` to `RunSummary`.
+   - Add `customRows: TableRow[]` to `KidProfile`; update `PersistedStateV1` → `PersistedStateV2` (`schemaVersion: 2`).
+- **Verify:** `npm run typecheck` (expected downstream errors until Waves 2–4 update callers).
+
+## Step 2 — Core Logic, Renderer & Styles (`V2-T2` through `V2-T5`, Parallel)
+
+2. **Update `src/math.ts`, `src/spawner.ts`, `tests/math.test.ts`, `tests/spawner.test.ts` (`V2-T2`)**
+   - Update `getProductPool(tier, customRows?)` so `custom` returns all distinct `a * b` (`a, b ∈ [2, 12]`, `a <= b`) where at least one factor is in `customRows` (11 products for a single row like `[7]`, 50 for all 11 rows).
+   - Update `getSampleFactors(product, tier, customRows?)` so `custom` prefers a factor pair containing an element of `customRows` (ensuring impact & recap hints reinforce practiced tables).
+   - Update `spawner.ts` tier references (`'full' → 'custom'`) and expand unit tests for single-row, multi-row, and full-row custom pools.
+3. **Update `src/storage.ts`, `tests/storage.test.ts` (`V2-T3`)**
+   - Bump `STORAGE_KEY = 'factor-blaster:v2'` and keep `LEGACY_STORAGE_KEY = 'factor-blaster:v1'`.
+   - Add `sanitizeCustomRows(raw)`, `isFullCustomRows(rows)`, and `updateCustomRows(state, profileId, rows)` (enforces non-empty sorted unique `2..12`, defaulting to `[2..12]`).
+   - Update `parsePersistedState` / `loadState` to read `factor-blaster:v2` first and transparently migrate valid `factor-blaster:v1` (`selectedTier: 'full' → 'custom'`, `highScores.full → highScores.custom`, `customRows: [2..12]`) without mutating `v1`.
+   - Add unit tests for `v1 → v2` migration, corrupt `v2` fallback to `v1`, `customRows` sanitization/min-1 guard, and `upsertProfile` editing by `id`.
+4. **Update `src/renderer.ts` (`V2-T4`)**
+   - Color `LaserShot` glow/core by `multiplier` (`×1` cyan, `×2` emerald, `×3` amber, `×4` magenta).
+   - Render rising, fading `HitCallout`s (`7 × 8 = 56` + `+30`) near blasted asteroids.
+   - Add gentle wave-scaled downward starfield drift (disabled under `prefers-reduced-motion`).
+   - Render centered `3` / `2` / `1` overlay when `state.resumeCountdownMs > 0`.
+5. **Update `src/styles.css` (`V2-T5`)**
+   - Style inline Custom Tier `2×`–`12×` toggle pill grid, `Select All` button, and practice-subset caption (`>= 44px` touch targets, comfortable scrolling on 640px-tall screens).
+   - Style the compact menu **Tricky Facts** strip.
+   - Style **Edit Player** inline controls, **Delete Player** button inside Edit, and native `<dialog>` delete confirmation modal.
+   - Style highlighted first-tap key on the Factor Pad (`.pad-key.is-selected`) and practice-run caption on the Summary screen.
+
+## Step 3 — Simulation Engine & DOM UI (`V2-T6`, `V2-T7`, Parallel)
+
+6. **Update `src/engine.ts`, `tests/engine.test.ts` (`V2-T6`)**
+   - Update `createRunState(tier, customRows?)` to snapshot sanitized `customRows`, set `tracksHighScore = tier !== 'custom' || isFullCustomRows(rows)`, and initialize `resumeCountdownMs: 0`, `hitCallouts: []`.
+   - Add `startResumeCountdown(state)` setting `resumeCountdownMs = 1500` and clearing `selectedFactors`.
+   - Update `stepRun`: while `resumeCountdownMs > 0`, decrement countdown and advance fading lasers/particles/callouts without moving or spawning asteroids; advance `hitCallouts` upward (`-36 px/s`) and filter expired; on shield-loss impact, emit `Missed ${product} (${a} × ${b})` banner for `1300ms`.
+   - Update `submitFactorPair`: ignore taps while `resumeCountdownMs > 0`; attach `multiplier` to `LaserShot`; spawn `HitCallout` (capped at `8`).
+   - Update `buildRunSummary` to set `tracksHighScore`, `customRows`, and guard `isNewHighScore` with `tracksHighScore`.
+   - Add unit tests for custom-tier spawning, `tracksHighScore` gating, impact hint banner text, `HitCallout` lifecycle/capping, and `resumeCountdownMs` freeze behavior.
+7. **Update `src/ui.ts` (`V2-T7`)**
+   - Extend `UICallbacks` with `onUpdateProfile(id, name, avatar)`, `onToggleCustomRow(row)`, and `onSelectAllCustomRows()`.
+   - Menu **Player** panel: replace main-menu Delete with **Edit**; reuse the inline name/avatar form for both Create and Edit; render **Delete Player** inside Edit only when `profiles.length > 1`, opening a native `<dialog>` confirming `"Delete <name>? High scores and tricky facts will be lost."`.
+   - Menu **Tricky Facts** strip: render top 5 saved `trickyFacts` (sorted by `count` desc, `lastMissedAt` desc) with example pairs via `getSampleFactors`; hide when empty.
+   - Menu **Tier** panel: update `Full` → `Custom` (showing `Best: N` when all 11 rows are ON, or `Practice (k rows)` for subsets); reveal inline `2×`–`12×` toggle pills + `Select All` + subset caption when `selectedTier === 'custom'`, disabling uncheck on the last remaining active row.
+   - Play screen: toggle `.is-selected` and `aria-pressed` on the first-tapped Factor Pad key.
+   - Summary screen: hide "New High Score!" badge and show a practice-run indicator when `!summary.tracksHighScore`.
+
+## Step 4 — App Wiring (`V2-T8`)
+
+8. **Update `src/main.ts` (`V2-T8`)**
+   - Wire `onUpdateProfile`, `onToggleCustomRow`, and `onSelectAllCustomRows` to `storage.ts` helpers + `persist()` + `ui.renderMenu()`.
+   - Pass `active.customRows` to `createRunState(persisted.selectedTier, active.customRows)`.
+   - Guard `updateHighScore` in `finishRun()` with `if (run.tracksHighScore)`.
+   - Call `startResumeCountdown(run)` in `resumeRun()` and ignore `onFactorTap` while `run.resumeCountdownMs > 0`.
+
+## Step 5 — Docs Sync & Final Verification (`V2-T9`)
+
+9. **Update `AGENTS.md` and run full verification (`V2-T9`)**
+   - Update `AGENTS.md` status, schema key (`factor-blaster:v2`), tier vocabulary (`custom`), and ADR `0006` pointer.
+   - Run `npm test && npm run typecheck && npm run build`.
+   - Verify `package.json` keeps `dependencies: {}` and `dist/assets` totals `< 50 KB` gzipped.
 
 ---
 
 ## Parallel Task Breakdown
 
-Tasks are grouped into **waves**. Every task inside the same wave owns disjoint files and can run in parallel once the previous wave finishes.
+Tasks are grouped into **5 waves**. Every task within a wave owns disjoint files and can run concurrently once its prerequisite wave finishes.
 
 ```mermaid
 flowchart LR
-  subgraph W1["Wave 1 (Foundations)"]
-    T1["T1: Scaffold & Tooling"]
+  subgraph W1["Wave 1 (Contracts)"]
+    T1["V2-T1: Types (src/types.ts)"]
   end
-  subgraph W2["Wave 2 (Contracts)"]
-    T2["T2: Domain Types (src/types.ts)"]
+  subgraph W2["Wave 2 (Parallel Core, Renderer & CSS)"]
+    T2["V2-T2: Math & Spawner + tests"]
+    T3["V2-T3: Storage v2 + tests"]
+    T4["V2-T4: Canvas Renderer"]
+    T5["V2-T5: Styles (src/styles.css)"]
   end
-  subgraph W3["Wave 3 (Parallel Core & Assets)"]
-    T3["T3: Math & Scoring + tests"]
-    T4["T4: Spawner + tests"]
-    T5["T5: Storage + tests"]
-    T6["T6: Audio & Haptics"]
-    T7["T7: Canvas Renderer"]
-    T8["T8: Styles (src/styles.css)"]
-    T9["T9: PWA Manifest, Icons & SW"]
+  subgraph W3["Wave 3 (Parallel Engine & UI)"]
+    T6["V2-T6: Game Engine + tests"]
+    T7["V2-T7: DOM UI (src/ui.ts)"]
   end
-  subgraph W4["Wave 4 (Integration)"]
-    T10["T10: Game Engine + tests"]
-    T11["T11: DOM UI (src/ui.ts)"]
+  subgraph W4["Wave 4 (Wiring)"]
+    T8["V2-T8: App Entry (src/main.ts)"]
   end
-  subgraph W5["Wave 5 (Wiring)"]
-    T12["T12: App Entry (src/main.ts)"]
-  end
-  subgraph W6["Wave 6 (Verification)"]
-    T13["T13: Full Build & Bundle Check"]
+  subgraph W5["Wave 5 (Verification)"]
+    T9["V2-T9: AGENTS.md & Full Build Check"]
   end
 
-  T1 --> T2
-  T2 --> T3 & T4 & T5 & T6 & T7 & T8
-  T1 --> T9
-  T3 & T4 & T5 --> T10
-  T2 & T8 --> T11
-  T6 & T7 & T10 & T11 --> T12
-  T9 & T12 --> T13
+  T1 --> T2 & T3 & T4 & T5
+  T2 & T3 --> T6
+  T2 & T3 & T5 --> T7
+  T4 & T6 & T7 --> T8
+  T8 --> T9
 ```
 
 | Wave | Task | Owns | Depends On | Verify |
 | --- | --- | --- | --- | --- |
-| 1 | **T1: Scaffold & Tooling** | `package.json`, `tsconfig.json`, `vite.config.ts`, `index.html` | — | `npm install && npm run typecheck` |
-| 2 | **T2: Domain Types** | `src/types.ts` | T1 | `npm run typecheck` |
-| 3 | **T3: Math & Scoring** | `src/math.ts`, `src/scoring.ts`, `tests/math.test.ts`, `tests/scoring.test.ts` | T2 | `npx vitest run tests/math.test.ts tests/scoring.test.ts` |
-| 3 | **T4: Spawner** | `src/spawner.ts`, `tests/spawner.test.ts` | T2 | `npx vitest run tests/spawner.test.ts` |
-| 3 | **T5: Storage** | `src/storage.ts`, `tests/storage.test.ts` | T2 | `npx vitest run tests/storage.test.ts` |
-| 3 | **T6: Audio & Haptics** | `src/audio.ts` | T2 | `npm run typecheck` |
-| 3 | **T7: Canvas Renderer** | `src/renderer.ts` | T2 | `npm run typecheck` |
-| 3 | **T8: Styles** | `src/styles.css` | T2 (or T1) | `npm run build` |
-| 3 | **T9: PWA Assets** | `public/manifest.webmanifest`, `public/icon-192.png`, `public/icon-512.png`, `public/sw.js` | T1 | `npm run build` |
-| 4 | **T10: Game Engine** | `src/engine.ts`, `tests/engine.test.ts` | T3, T4, T5 | `npx vitest run tests/engine.test.ts` |
-| 4 | **T11: DOM UI** | `src/ui.ts` | T2, T8 | `npm run typecheck` |
-| 5 | **T12: App Entry** | `src/main.ts` | T6, T7, T10, T11 | `npm run typecheck && npm run build` |
-| 6 | **T13: Final Verification** | No new files (bundle & dependency audit) | T9, T12 | `npm test && npm run typecheck && npm run build && ls -lh dist/assets` |
-
-> **Note:** **T9** (PWA assets) only depends on **T1**, so it can run alongside **T2** in Wave 2 if you want an even shorter critical path.
-
+| 1 | **V2-T1: Domain Types** | `src/types.ts` | — | `npx tsc --noEmit` (types compile) |
+| 2 | **V2-T2: Math & Spawner** | `src/math.ts`, `src/spawner.ts`, `tests/math.test.ts`, `tests/spawner.test.ts` | V2-T1 | `npx vitest run tests/math.test.ts tests/spawner.test.ts` |
+| 2 | **V2-T3: Storage v2** | `src/storage.ts`, `tests/storage.test.ts` | V2-T1 | `npx vitest run tests/storage.test.ts` |
+| 2 | **V2-T4: Canvas Renderer** | `src/renderer.ts` | V2-T1 | `npm run typecheck` (renderer) |
+| 2 | **V2-T5: Styles** | `src/styles.css` | V2-T1 | CSS review / `npm run build` |
+| 3 | **V2-T6: Game Engine** | `src/engine.ts`, `tests/engine.test.ts` | V2-T2, V2-T3 | `npx vitest run tests/engine.test.ts` |
+| 3 | **V2-T7: DOM UI** | `src/ui.ts` | V2-T2, V2-T3, V2-T5 | `npm run typecheck` (ui) |
+| 4 | **V2-T8: App Entry** | `src/main.ts` | V2-T4, V2-T6, V2-T7 | `npm run typecheck && npm run build` |
+| 5 | **V2-T9: Final Verification** | `AGENTS.md` (sync pointers) | V2-T8 | `npm test && npm run typecheck && npm run build && ls -lh dist/assets` |

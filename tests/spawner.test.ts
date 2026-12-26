@@ -37,7 +37,7 @@ describe('spawner', () => {
   it('ramps spawn interval down with 1200ms floor', () => {
     expect(spawnIntervalForWave('starter', 1)).toBe(3600);
     expect(spawnIntervalForWave('starter', 2)).toBeCloseTo(3600 * 0.93);
-    expect(spawnIntervalForWave('full', 50)).toBe(1200);
+    expect(spawnIntervalForWave('custom', 50)).toBe(1200);
   });
 
   it('ramps fall speed up and caps ramp at wave 11', () => {

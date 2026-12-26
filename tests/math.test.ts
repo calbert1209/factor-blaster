@@ -30,7 +30,27 @@ describe('math', () => {
       4, 6, 8, 9, 10, 12, 15, 16, 20, 25,
     ]);
     expect(getProductPool('core')).toHaveLength(31);
-    expect(getProductPool('full')).toHaveLength(53);
+    expect(getProductPool('custom')).toHaveLength(53);
+  });
+
+  it('builds custom product pools from toggled rows including at least one factor', () => {
+    const sevens = getProductPool('custom', [7]);
+    expect(sevens.map((p) => p.product)).toEqual([
+      14, 21, 28, 35, 42, 49, 56, 63, 70, 77, 84,
+    ]);
+    expect(sevens.every((p) => p.sampleFactors.includes(7))).toBe(true);
+
+    const sevenAndEight = getProductPool('custom', [7, 8]);
+    expect(sevenAndEight.length).toBeGreaterThan(sevens.length);
+    expect(
+      sevenAndEight.every(
+        (p) => p.sampleFactors.includes(7) || p.sampleFactors.includes(8),
+      ),
+    ).toBe(true);
+
+    expect(
+      getProductPool('custom', [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
+    ).toHaveLength(53);
   });
 
   it('evaluates pairs including squares', () => {
@@ -46,9 +66,9 @@ describe('math', () => {
     expect(isValidFactorForTier(6, 'starter')).toBe(false);
     expect(isValidFactorForTier(9, 'core')).toBe(true);
     expect(isValidFactorForTier(10, 'core')).toBe(false);
-    expect(isValidFactorForTier(12, 'full')).toBe(true);
-    expect(isValidFactorForTier(13, 'full')).toBe(false);
-    expect(isValidFactorForTier(2.5, 'full')).toBe(false);
+    expect(isValidFactorForTier(12, 'custom')).toBe(true);
+    expect(isValidFactorForTier(13, 'custom')).toBe(false);
+    expect(isValidFactorForTier(2.5, 'custom')).toBe(false);
   });
 
   it('finds lowest matching asteroid and tie-breaks by lowest id', () => {
@@ -64,7 +84,8 @@ describe('math', () => {
 
   it('returns canonical sample factors within the requested tier', () => {
     expect(getSampleFactors(12, 'starter')).toEqual([3, 4]);
-    expect(getSampleFactors(12, 'full')).toEqual([2, 6]);
+    expect(getSampleFactors(12, 'custom')).toEqual([2, 6]);
+    expect(getSampleFactors(24, 'custom', [8])).toEqual([3, 8]);
     expect(getSampleFactors(13)).toBeNull();
   });
 

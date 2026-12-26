@@ -1,19 +1,35 @@
 import './styles.css';
 import { createAudio } from './audio';
-import { buildRunSummary, createRunState, stepRun, submitFactorPair } from './engine';
+import {
+  buildRunSummary,
+  createRunState,
+  startResumeCountdown,
+  stepRun,
+  submitFactorPair,
+} from './engine';
 import { CanvasRenderer } from './renderer';
 import {
   deleteProfile,
   getActiveProfile,
   loadState,
   saveState,
+  updateCustomRows,
   updateHighScore,
   upsertProfile,
 } from './storage';
 import { createUI } from './ui';
-import type { AvatarId, KidProfile, PersistedStateV1, RunState, ScreenState, TierId } from './types';
+import {
+  ALL_TABLE_ROWS,
+  type AvatarId,
+  type KidProfile,
+  type PersistedStateV2,
+  type RunState,
+  type ScreenState,
+  type TableRow,
+  type TierId,
+} from './types';
 
-function replaceActiveProfile(state: PersistedStateV1, updated: KidProfile): PersistedStateV1 {
+function replaceActiveProfile(state: PersistedStateV2, updated: KidProfile): PersistedStateV2 {
   return {
     ...state,
     profiles: state.profiles.map((p) => (p.id === updated.id ? updated : p)),
@@ -57,9 +73,12 @@ function bootstrap(): void {
 
   function resumeRun(): void {
     if (screen !== 'paused' || !run) return;
+    run = startResumeCountdown(run);
+    ui.renderSelectedFactors(run.selectedFactors);
     screen = 'playing';
     ui.closePauseDialog();
     lastFrameMs = null;
+    renderer?.render(run);
     startLoop();
   }
 
@@ -69,8 +88,10 @@ function bootstrap(): void {
     ui.closePauseDialog();
     const active = getActiveProfile(persisted);
     const previousHighScore = active.highScores[run.tier];
-    const updatedProfile = updateHighScore(active, run.tier, run.score);
-    persisted = replaceActiveProfile(persisted, updatedProfile);
+    if (run.tracksHighScore) {
+      const updatedProfile = updateHighScore(active, run.tier, run.score);
+      persisted = replaceActiveProfile(persisted, updatedProfile);
+    }
     persist();
 
     const summary = buildRunSummary(run, previousHighScore);
@@ -83,7 +104,8 @@ function bootstrap(): void {
     audio.unlock();
     stopLoop();
     ui.closePauseDialog();
-    run = createRunState(persisted.selectedTier);
+    const active = getActiveProfile(persisted);
+    run = createRunState(persisted.selectedTier, active.customRows);
     screen = 'playing';
     ui.setScreen('playing');
     ui.setPadTier(run.tier);
@@ -164,6 +186,13 @@ function bootstrap(): void {
       persist();
       ui.renderMenu(persisted);
     },
+    onUpdateProfile(profileId: string, name: string, avatar: AvatarId) {
+      const next = upsertProfile(persisted, { id: profileId, name, avatar });
+      if (!next) return;
+      persisted = next;
+      persist();
+      ui.renderMenu(persisted);
+    },
     onDeleteProfile(profileId: string) {
       const next = deleteProfile(persisted, profileId);
       if (next === persisted) return;
@@ -173,6 +202,23 @@ function bootstrap(): void {
     },
     onSelectTier(tier: TierId) {
       persisted = { ...persisted, selectedTier: tier };
+      persist();
+      ui.renderMenu(persisted);
+    },
+    onToggleCustomRow(row: TableRow) {
+      const active = getActiveProfile(persisted);
+      const hasRow = active.customRows.includes(row);
+      if (hasRow && active.customRows.length <= 1) return;
+      const nextRows = hasRow
+        ? active.customRows.filter((r) => r !== row)
+        : [...active.customRows, row];
+      persisted = updateCustomRows(persisted, active.id, nextRows);
+      persist();
+      ui.renderMenu(persisted);
+    },
+    onSelectAllCustomRows() {
+      const active = getActiveProfile(persisted);
+      persisted = updateCustomRows(persisted, active.id, ALL_TABLE_ROWS);
       persist();
       ui.renderMenu(persisted);
     },
@@ -190,7 +236,7 @@ function bootstrap(): void {
     },
     onStartRun: startRun,
     onFactorTap(factor: number) {
-      if (screen !== 'playing' || !run) return;
+      if (screen !== 'playing' || !run || run.resumeCountdownMs > 0) return;
       audio.unlock();
 
       if (run.selectedFactors.length === 0) {

@@ -18,23 +18,29 @@ import {
   pickWeightedProduct,
   spawnIntervalForWave,
 } from './spawner';
-import { decrementTrickyFact, recordTrickyMiss } from './storage';
+import { decrementTrickyFact, isFullCustomRows, recordTrickyMiss, sanitizeCustomRows } from './storage';
 import type {
   Asteroid,
+  HitCallout,
   KidProfile,
   Particle,
   PlayfieldLayout,
   RunState,
   RunSummary,
+  TableRow,
   TierId,
 } from './types';
 
 const MAX_DT_MS = 50;
 const MAX_PARTICLES = 60;
+const MAX_HIT_CALLOUTS = 8;
 const LASER_TTL_MS = 180;
+const HIT_CALLOUT_TTL_MS = 850;
+const HIT_CALLOUT_RISE_PX_PER_SEC = 36;
 const MISS_BANNER_TTL_MS = 1100;
 const WAVE_BANNER_TTL_MS = 1200;
-const SHIELD_BANNER_TTL_MS = 900;
+const SHIELD_BANNER_TTL_MS = 1300;
+const RESUME_COUNTDOWN_MS = 1500;
 const EMPTY_SKY_CLAMP_MS = 350;
 const SCREEN_SHAKE_MS = 260;
 const BLASTER_MARGIN_BOTTOM = 26;
@@ -56,9 +62,12 @@ export interface SubmitResult {
   waveIncreased?: boolean;
 }
 
-export function createRunState(tier: TierId): RunState {
+export function createRunState(tier: TierId, customRows?: readonly TableRow[]): RunState {
+  const rows = sanitizeCustomRows(customRows);
   return {
     tier,
+    customRows: rows,
+    tracksHighScore: tier !== 'custom' || isFullCustomRows(rows),
     wave: 1,
     score: 0,
     blastedCount: 0,
@@ -68,13 +77,24 @@ export function createRunState(tier: TierId): RunState {
     shields: 3,
     elapsedMs: 0,
     spawnTimerMs: EMPTY_SKY_CLAMP_MS,
+    resumeCountdownMs: 0,
     asteroids: [],
     lasers: [],
+    hitCallouts: [],
     particles: [],
     banner: null,
     selectedFactors: [],
     runMissedCounts: {},
     nextEntityId: 1,
+    screenShakeMs: 0,
+  };
+}
+
+export function startResumeCountdown(state: RunState): RunState {
+  return {
+    ...state,
+    resumeCountdownMs: RESUME_COUNTDOWN_MS,
+    selectedFactors: [],
     screenShakeMs: 0,
   };
 }
@@ -129,10 +149,6 @@ export function stepRun(
   const dtMs = Math.min(Math.max(Number.isFinite(rawDtMs) ? rawDtMs : 0, 0), MAX_DT_MS);
   const dtSec = dtMs / 1000;
 
-  let nextProfile = profile;
-  let shields = state.shields;
-  let streak = state.streak;
-  let multiplier = state.multiplier;
   let screenShakeMs = Math.max(0, state.screenShakeMs - dtMs);
   let banner = state.banner
     ? { ...state.banner, ttlMs: state.banner.ttlMs - dtMs }
@@ -141,6 +157,52 @@ export function stepRun(
     banner = null;
   }
 
+  // Advance lasers
+  const lasers = state.lasers
+    .map((l) => ({ ...l, ttlMs: l.ttlMs - dtMs }))
+    .filter((l) => l.ttlMs > 0);
+
+  // Advance floating hit callouts
+  const hitCallouts = state.hitCallouts
+    .map((c) => ({
+      ...c,
+      y: c.y - HIT_CALLOUT_RISE_PX_PER_SEC * dtSec,
+      ttlMs: c.ttlMs - dtMs,
+    }))
+    .filter((c) => c.ttlMs > 0);
+
+  // Advance particles
+  const particles = state.particles
+    .map((p) => ({
+      ...p,
+      x: p.x + p.vx * dtSec,
+      y: p.y + p.vy * dtSec,
+      ttlMs: p.ttlMs - dtMs,
+    }))
+    .filter((p) => p.ttlMs > 0);
+
+  // Hold simulation while resuming from pause
+  if (state.resumeCountdownMs > 0) {
+    return {
+      state: {
+        ...state,
+        resumeCountdownMs: Math.max(0, state.resumeCountdownMs - dtMs),
+        lasers,
+        hitCallouts,
+        particles,
+        banner,
+        screenShakeMs,
+      },
+      profile,
+      shieldImpacts: 0,
+      gameOver: false,
+    };
+  }
+
+  let nextProfile = profile;
+  let shields = state.shields;
+  let streak = state.streak;
+  let multiplier = state.multiplier;
   let runMissedCounts = state.runMissedCounts;
   let shieldImpacts = 0;
   const remainingAsteroids: Asteroid[] = [];
@@ -154,7 +216,7 @@ export function stepRun(
       multiplier = 1;
       screenShakeMs = SCREEN_SHAKE_MS;
       banner = {
-        text: `Missed ${asteroid.product}`,
+        text: `Missed ${asteroid.product} (${asteroid.sampleFactors[0]} × ${asteroid.sampleFactors[1]})`,
         kind: 'shield',
         ttlMs: SHIELD_BANNER_TTL_MS,
         maxTtlMs: SHIELD_BANNER_TTL_MS,
@@ -173,21 +235,6 @@ export function stepRun(
     }
   }
 
-  // Advance lasers
-  const lasers = state.lasers
-    .map((l) => ({ ...l, ttlMs: l.ttlMs - dtMs }))
-    .filter((l) => l.ttlMs > 0);
-
-  // Advance particles
-  const particles = state.particles
-    .map((p) => ({
-      ...p,
-      x: p.x + p.vx * dtSec,
-      y: p.y + p.vy * dtSec,
-      ttlMs: p.ttlMs - dtMs,
-    }))
-    .filter((p) => p.ttlMs > 0);
-
   const elapsedMs = state.elapsedMs + dtMs;
   let nextEntityId = state.nextEntityId;
   let spawnTimerMs = state.spawnTimerMs - dtMs;
@@ -200,7 +247,7 @@ export function stepRun(
     }
 
     if (spawnTimerMs <= 0 && remainingAsteroids.length < maxConcurrent) {
-      const pool = getProductPool(state.tier);
+      const pool = getProductPool(state.tier, state.customRows);
       const activeProducts = new Set(remainingAsteroids.map((a) => a.product));
       const picked = pickWeightedProduct(pool, activeProducts, nextProfile.trickyFacts, rng);
       if (picked) {
@@ -234,6 +281,7 @@ export function stepRun(
       spawnTimerMs,
       asteroids: remainingAsteroids,
       lasers,
+      hitCallouts,
       particles,
       banner,
       runMissedCounts,
@@ -254,6 +302,10 @@ export function submitFactorPair(
   layout: PlayfieldLayout,
   rng: () => number = Math.random,
 ): SubmitResult {
+  if (state.resumeCountdownMs > 0) {
+    return { state, profile, outcome: 'ignored' };
+  }
+
   if (!isValidFactorForTier(a, state.tier) || !isValidFactorForTier(b, state.tier)) {
     return { state: { ...state, selectedFactors: [] }, profile, outcome: 'ignored' };
   }
@@ -267,7 +319,8 @@ export function submitFactorPair(
     const streak = state.streak + 1;
     const bestStreak = Math.max(state.bestStreak, streak);
     const multiplier = streakToMultiplier(streak);
-    const score = state.score + computeScoreDelta(multiplier);
+    const points = computeScoreDelta(multiplier);
+    const score = state.score + points;
     const wave = computeWave(blastedCount);
     const waveIncreased = wave > state.wave;
 
@@ -275,19 +328,38 @@ export function submitFactorPair(
     const fromY = Math.max(80, layout.height - BLASTER_MARGIN_BOTTOM) + 6;
     const targetPos = asteroidScreenPos(target, layout);
 
-    const nextEntityId = state.nextEntityId + 1;
+    const laserId = state.nextEntityId;
+    const calloutId = state.nextEntityId + 1;
+    const nextEntityId = state.nextEntityId + 2;
     const lasers = [
       ...state.lasers,
       {
-        id: state.nextEntityId,
+        id: laserId,
         fromX,
         fromY,
         toX: targetPos.x,
         toY: targetPos.y,
         ttlMs: LASER_TTL_MS,
         maxTtlMs: LASER_TTL_MS as 180,
+        multiplier,
       },
     ];
+    const newCallout: HitCallout = {
+      id: calloutId,
+      text: `${a} × ${b} = ${product}`,
+      pointsText: `+${points}`,
+      x: targetPos.x,
+      y: targetPos.y - 8,
+      ttlMs: HIT_CALLOUT_TTL_MS,
+      maxTtlMs: HIT_CALLOUT_TTL_MS as 850,
+      multiplier,
+    };
+    const combinedCallouts = [...state.hitCallouts, newCallout];
+    const hitCallouts =
+      combinedCallouts.length > MAX_HIT_CALLOUTS
+        ? combinedCallouts.slice(combinedCallouts.length - MAX_HIT_CALLOUTS)
+        : combinedCallouts;
+
     const particles = spawnExplosion(state.particles, targetPos.x, targetPos.y, rng);
     const banner = waveIncreased
       ? {
@@ -313,6 +385,7 @@ export function submitFactorPair(
         spawnTimerMs,
         asteroids: remaining,
         lasers,
+        hitCallouts,
         particles,
         banner,
         selectedFactors: [],
@@ -352,7 +425,8 @@ export function buildRunSummary(state: RunState, previousHighScore: number): Run
   const trickyFacts = Object.entries(state.runMissedCounts)
     .map(([prodStr, misses]) => {
       const product = Number(prodStr);
-      const examplePair = getSampleFactors(product, state.tier) ?? ([2, 2] as [number, number]);
+      const examplePair =
+        getSampleFactors(product, state.tier, state.customRows) ?? ([2, 2] as [number, number]);
       return { product, examplePair, misses };
     })
     .filter((entry) => entry.misses > 0)
@@ -361,9 +435,11 @@ export function buildRunSummary(state: RunState, previousHighScore: number): Run
 
   return {
     tier: state.tier,
+    tracksHighScore: state.tracksHighScore,
+    customRows: state.tier === 'custom' ? state.customRows : undefined,
     score: state.score,
     previousHighScore: safePrev,
-    isNewHighScore: state.score > safePrev,
+    isNewHighScore: state.tracksHighScore && state.score > safePrev,
     blastedCount: state.blastedCount,
     bestStreak: state.bestStreak,
     waveReached: state.wave,

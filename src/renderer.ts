@@ -1,4 +1,11 @@
-import type { Asteroid, FeedbackBanner, LaserShot, PlayfieldLayout, RunState } from './types';
+import type {
+  Asteroid,
+  FeedbackBanner,
+  HitCallout,
+  LaserShot,
+  PlayfieldLayout,
+  RunState,
+} from './types';
 
 interface Star {
   xNorm: number;
@@ -29,6 +36,24 @@ function createStars(): Star[] {
     });
   }
   return stars;
+}
+
+function multiplierColors(multiplier: 1 | 2 | 3 | 4): {
+  outer: [number, number, number, number];
+  core: [number, number, number];
+  text: string;
+} {
+  switch (multiplier) {
+    case 2:
+      return { outer: [52, 211, 153, 0.5], core: [209, 250, 229], text: '#6ee7b7' };
+    case 3:
+      return { outer: [251, 191, 36, 0.55], core: [254, 243, 199], text: '#fcd34d' };
+    case 4:
+      return { outer: [244, 114, 182, 0.6], core: [252, 231, 243], text: '#f9a8d4' };
+    case 1:
+    default:
+      return { outer: [34, 211, 238, 0.45], core: [224, 242, 254], text: '#67e8f9' };
+  }
 }
 
 function bannerColor(kind: FeedbackBanner['kind']): { bg: string; border: string; text: string } {
@@ -128,12 +153,17 @@ export class CanvasRenderer {
     ctx.fillStyle = bg;
     ctx.fillRect(-10, -10, width + 20, height + 20);
 
-    // Subtle starfield
+    // Subtle starfield with gentle wave-scaled drift
+    const driftPx =
+      !reduceMotion && state
+        ? state.elapsedMs * (0.008 + Math.min(state.wave, 10) * 0.003)
+        : 0;
     for (const star of this.stars) {
+      const sy = (star.yNorm * height + driftPx) % height;
       ctx.globalAlpha = star.alpha;
       ctx.fillStyle = '#dbeafe';
       ctx.beginPath();
-      ctx.arc(star.xNorm * width, star.yNorm * height, star.radius, 0, Math.PI * 2);
+      ctx.arc(star.xNorm * width, sy, star.radius, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
@@ -178,9 +208,19 @@ export class CanvasRenderer {
       }
       ctx.globalAlpha = 1;
 
+      // Draw floating hit callouts
+      for (const callout of state.hitCallouts) {
+        this.drawHitCallout(ctx, callout, width);
+      }
+
       // Floating feedback banner (e.g. "4 × 7 = 28" or "Wave 2")
       if (state.banner) {
         this.drawBanner(ctx, state.banner, width, height);
+      }
+
+      // Resume countdown overlay (3–2–1)
+      if (state.resumeCountdownMs > 0) {
+        this.drawCountdown(ctx, state.resumeCountdownMs, width, height);
       }
     }
 
@@ -190,21 +230,79 @@ export class CanvasRenderer {
 
   private drawLaser(ctx: CanvasRenderingContext2D, laser: LaserShot): void {
     const t = Math.max(0, laser.ttlMs / laser.maxTtlMs);
+    const colors = multiplierColors(laser.multiplier);
+    const [or, og, ob, oa] = colors.outer;
+    const [cr, cg, cb] = colors.core;
     ctx.save();
     ctx.lineCap = 'round';
-    ctx.strokeStyle = `rgba(34, 211, 238, ${t * 0.45})`;
+    ctx.strokeStyle = `rgba(${or}, ${og}, ${ob}, ${t * oa})`;
     ctx.lineWidth = 10 * t + 2;
     ctx.beginPath();
     ctx.moveTo(laser.fromX, laser.fromY);
     ctx.lineTo(laser.toX, laser.toY);
     ctx.stroke();
 
-    ctx.strokeStyle = `rgba(224, 242, 254, ${t})`;
+    ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${t})`;
     ctx.lineWidth = 3 * t + 1;
     ctx.beginPath();
     ctx.moveTo(laser.fromX, laser.fromY);
     ctx.lineTo(laser.toX, laser.toY);
     ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawHitCallout(
+    ctx: CanvasRenderingContext2D,
+    callout: HitCallout,
+    width: number,
+  ): void {
+    const alpha = Math.min(1, (callout.ttlMs / Math.max(1, callout.maxTtlMs)) * 1.8);
+    const x = Math.min(Math.max(callout.x, 48), Math.max(48, width - 48));
+    const colors = multiplierColors(callout.multiplier);
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    ctx.font = '800 15px system-ui, -apple-system, sans-serif';
+    ctx.strokeStyle = 'rgba(7, 11, 30, 0.9)';
+    ctx.lineWidth = 4;
+    ctx.strokeText(callout.text, x, callout.y);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(callout.text, x, callout.y);
+
+    ctx.font = '900 14px system-ui, -apple-system, sans-serif';
+    ctx.strokeText(callout.pointsText, x, callout.y + 17);
+    ctx.fillStyle = colors.text;
+    ctx.fillText(callout.pointsText, x, callout.y + 17);
+    ctx.restore();
+  }
+
+  private drawCountdown(
+    ctx: CanvasRenderingContext2D,
+    countdownMs: number,
+    width: number,
+    height: number,
+  ): void {
+    const digit = Math.max(1, Math.min(3, Math.ceil(countdownMs / 500)));
+    const cx = width / 2;
+    const cy = height / 2 - 12;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(7, 11, 30, 0.78)';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 46, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#e0f2fe';
+    ctx.font = '900 48px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(digit), cx, cy + 2);
     ctx.restore();
   }
 

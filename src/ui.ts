@@ -1,12 +1,15 @@
-import { MAX_NAME_LENGTH, MAX_PROFILES, getActiveProfile } from './storage';
+import { getSampleFactors } from './math';
+import { MAX_NAME_LENGTH, MAX_PROFILES, getActiveProfile, isFullCustomRows } from './storage';
 import {
+  ALL_TABLE_ROWS,
   AVATAR_IDS,
   TIER_CONFIGS,
   type AvatarId,
-  type PersistedStateV1,
+  type PersistedStateV2,
   type RunState,
   type RunSummary,
   type ScreenState,
+  type TableRow,
   type TierId,
 } from './types';
 
@@ -20,13 +23,16 @@ export const AVATAR_GLYPHS: Record<AvatarId, string> = {
 };
 
 const PAD_LAYOUT: ReadonlyArray<number | 'clear'> = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 'clear'];
-const TIER_IDS: readonly TierId[] = ['starter', 'core', 'full'];
+const TIER_IDS: readonly TierId[] = ['starter', 'core', 'custom'];
 
 export interface UICallbacks {
   onSelectProfile(profileId: string): void;
   onCreateProfile(name: string, avatar: AvatarId): void;
+  onUpdateProfile(profileId: string, name: string, avatar: AvatarId): void;
   onDeleteProfile(profileId: string): void;
   onSelectTier(tier: TierId): void;
+  onToggleCustomRow(row: TableRow): void;
+  onSelectAllCustomRows(): void;
   onToggleMute(): void;
   onStartRun(): void;
   onFactorTap(factor: number): void;
@@ -40,8 +46,8 @@ export interface UICallbacks {
 export interface GameUI {
   canvas: HTMLCanvasElement;
   setScreen(screen: ScreenState): void;
-  renderMenu(state: PersistedStateV1): void;
-  renderHud(state: PersistedStateV1, run: RunState): void;
+  renderMenu(state: PersistedStateV2): void;
+  renderHud(state: PersistedStateV2, run: RunState): void;
   setPadTier(tier: TierId): void;
   renderSelectedFactors(selected: readonly number[]): void;
   triggerSlotShake(): void;
@@ -94,9 +100,9 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
   const profileActions = el('div', 'profile-actions');
   const newPlayerToggleBtn = el('button', 'btn-secondary', '+ New Player');
   newPlayerToggleBtn.type = 'button';
-  const deleteProfileBtn = el('button', 'btn-secondary btn-danger', 'Delete');
-  deleteProfileBtn.type = 'button';
-  profileActions.append(newPlayerToggleBtn, deleteProfileBtn);
+  const editProfileBtn = el('button', 'btn-secondary', 'Edit');
+  editProfileBtn.type = 'button';
+  profileActions.append(newPlayerToggleBtn, editProfileBtn);
 
   const profileForm = el('form', 'profile-form hidden');
   const nameInput = el('input', 'name-input');
@@ -107,8 +113,22 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
   nameInput.autocomplete = 'off';
 
   let pendingAvatar: AvatarId = 'star';
+  let formMode: 'create' | 'edit' | null = null;
+  let editingProfileId: string | null = null;
+  let latestActiveProfile: { id: string; name: string; avatar: AvatarId } = {
+    id: '',
+    name: '',
+    avatar: 'rocket',
+  };
+  let latestProfileCount = 1;
+
   const avatarPicker = el('div', 'avatar-picker');
   const avatarButtons = new Map<AvatarId, HTMLButtonElement>();
+  const syncAvatarButtons = () => {
+    for (const [id, b] of avatarButtons) {
+      b.setAttribute('aria-pressed', String(id === pendingAvatar));
+    }
+  };
   for (const avatarId of AVATAR_IDS) {
     const btn = el('button', 'avatar-btn', AVATAR_GLYPHS[avatarId]);
     btn.type = 'button';
@@ -116,9 +136,7 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
     btn.setAttribute('aria-pressed', String(avatarId === pendingAvatar));
     btn.addEventListener('click', () => {
       pendingAvatar = avatarId;
-      for (const [id, b] of avatarButtons) {
-        b.setAttribute('aria-pressed', String(id === pendingAvatar));
-      }
+      syncAvatarButtons();
     });
     avatarButtons.set(avatarId, btn);
     avatarPicker.append(btn);
@@ -130,50 +148,85 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
   saveProfileBtn.disabled = true;
   const cancelProfileBtn = el('button', 'btn-secondary', 'Cancel');
   cancelProfileBtn.type = 'button';
+  const deleteInFormBtn = el('button', 'btn-secondary btn-danger profile-form-danger hidden', 'Delete Player');
+  deleteInFormBtn.type = 'button';
   formRow.append(saveProfileBtn, cancelProfileBtn);
-  profileForm.append(nameInput, avatarPicker, formRow);
+  profileForm.append(nameInput, avatarPicker, formRow, deleteInFormBtn);
+
+  const closeProfileForm = () => {
+    formMode = null;
+    editingProfileId = null;
+    profileForm.classList.add('hidden');
+  };
 
   nameInput.addEventListener('input', () => {
     saveProfileBtn.disabled = nameInput.value.trim().length === 0;
   });
 
   newPlayerToggleBtn.addEventListener('click', () => {
-    profileForm.classList.toggle('hidden');
-    if (!profileForm.classList.contains('hidden')) {
-      nameInput.value = '';
-      saveProfileBtn.disabled = true;
-      nameInput.focus();
+    if (formMode === 'create') {
+      closeProfileForm();
+      return;
     }
+    formMode = 'create';
+    editingProfileId = null;
+    pendingAvatar = 'star';
+    syncAvatarButtons();
+    nameInput.value = '';
+    saveProfileBtn.disabled = true;
+    saveProfileBtn.textContent = 'Save Player';
+    deleteInFormBtn.classList.add('hidden');
+    profileForm.classList.remove('hidden');
+    nameInput.focus();
   });
 
-  cancelProfileBtn.addEventListener('click', () => {
-    profileForm.classList.add('hidden');
+  editProfileBtn.addEventListener('click', () => {
+    if (formMode === 'edit' && editingProfileId === latestActiveProfile.id) {
+      closeProfileForm();
+      return;
+    }
+    formMode = 'edit';
+    editingProfileId = latestActiveProfile.id;
+    pendingAvatar = latestActiveProfile.avatar;
+    syncAvatarButtons();
+    nameInput.value = latestActiveProfile.name;
+    saveProfileBtn.disabled = nameInput.value.trim().length === 0;
+    saveProfileBtn.textContent = 'Save Changes';
+    deleteInFormBtn.classList.toggle('hidden', latestProfileCount <= 1);
+    profileForm.classList.remove('hidden');
+    nameInput.focus();
   });
+
+  cancelProfileBtn.addEventListener('click', closeProfileForm);
 
   profileForm.addEventListener('submit', (e) => {
     e.preventDefault();
     const trimmed = nameInput.value.trim();
     if (!trimmed) return;
-    callbacks.onCreateProfile(trimmed, pendingAvatar);
-    nameInput.value = '';
-    saveProfileBtn.disabled = true;
-    profileForm.classList.add('hidden');
-  });
-
-  let activeProfileIdForDelete = '';
-  deleteProfileBtn.addEventListener('click', () => {
-    if (activeProfileIdForDelete) {
-      callbacks.onDeleteProfile(activeProfileIdForDelete);
+    if (formMode === 'edit' && editingProfileId) {
+      callbacks.onUpdateProfile(editingProfileId, trimmed, pendingAvatar);
+    } else {
+      callbacks.onCreateProfile(trimmed, pendingAvatar);
     }
+    closeProfileForm();
   });
 
   profilePanel.append(profileHeading, profileGrid, profileActions, profileForm);
+
+  // Compact Tricky Facts strip on menu (hidden when empty)
+  const trickyStrip = el('div', 'panel tricky-strip hidden');
+  const trickyStripHeading = el('h2', 'panel-heading', 'Tricky Facts');
+  const trickyStripList = el('div', 'tricky-strip-list');
+  trickyStrip.append(trickyStripHeading, trickyStripList);
 
   // Tier panel
   const tierPanel = el('div', 'panel');
   const tierHeading = el('h2', 'panel-heading', 'Tier');
   const tierList = el('div', 'tier-list');
-  const tierButtons = new Map<TierId, { btn: HTMLButtonElement; bestSpan: HTMLSpanElement }>();
+  const tierButtons = new Map<
+    TierId,
+    { btn: HTMLButtonElement; rangeSpan: HTMLSpanElement; bestSpan: HTMLSpanElement }
+  >();
   for (const tierId of TIER_IDS) {
     const cfg = TIER_CONFIGS[tierId];
     const btn = el('button', 'tier-btn');
@@ -183,16 +236,46 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
     const bestEl = el('span', undefined, 'Best: 0');
     btn.append(labelEl, rangeEl, bestEl);
     btn.addEventListener('click', () => callbacks.onSelectTier(tierId));
-    tierButtons.set(tierId, { btn, bestSpan: bestEl });
+    tierButtons.set(tierId, { btn, rangeSpan: rangeEl, bestSpan: bestEl });
     tierList.append(btn);
   }
-  tierPanel.append(tierHeading, tierList);
+
+  // Custom tier row toggles (revealed only when Custom tier is selected)
+  const customRowsPanel = el('div', 'custom-rows-panel hidden');
+  const customRowsHeader = el('div', 'custom-rows-header');
+  const customRowsTitle = el('span', undefined, 'Active Tables');
+  const selectAllRowsBtn = el('button', 'btn-secondary custom-rows-select-all', 'Select All');
+  selectAllRowsBtn.type = 'button';
+  selectAllRowsBtn.addEventListener('click', () => callbacks.onSelectAllCustomRows());
+  customRowsHeader.append(customRowsTitle, selectAllRowsBtn);
+
+  const customRowsGrid = el('div', 'custom-rows-grid');
+  const rowToggleButtons = new Map<TableRow, HTMLButtonElement>();
+  for (const row of ALL_TABLE_ROWS) {
+    const btn = el('button', 'row-toggle-btn', `${row}×`);
+    btn.type = 'button';
+    btn.setAttribute('aria-pressed', 'true');
+    btn.addEventListener('click', () => {
+      if (!btn.disabled) {
+        callbacks.onToggleCustomRow(row);
+      }
+    });
+    rowToggleButtons.set(row, btn);
+    customRowsGrid.append(btn);
+  }
+  const customRowsNote = el(
+    'p',
+    'custom-rows-note hidden',
+    'Practice subset — select all 2–12 for High Score',
+  );
+  customRowsPanel.append(customRowsHeader, customRowsGrid, customRowsNote);
+  tierPanel.append(tierHeading, tierList, customRowsPanel);
 
   const playBtn = el('button', 'btn-primary', 'Play');
   playBtn.type = 'button';
   playBtn.addEventListener('click', () => callbacks.onStartRun());
 
-  menuScreen.append(brandHeader, profilePanel, tierPanel, playBtn);
+  menuScreen.append(brandHeader, profilePanel, trickyStrip, tierPanel, playBtn);
 
   // ---------- PLAY SCREEN ----------
   const playScreen = el('section', 'screen play-screen hidden');
@@ -265,7 +348,12 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
   const summaryTitle = el('h2', 'panel-heading', 'Run Complete');
   const summaryScore = el('div', 'summary-score', '0');
   const highScoreBadge = el('span', 'high-score-badge hidden', 'New High Score!');
-  summaryHero.append(summaryTitle, summaryScore, highScoreBadge);
+  const practiceBadge = el(
+    'span',
+    'practice-badge hidden',
+    'Practice Run — select all 2–12 for High Score',
+  );
+  summaryHero.append(summaryTitle, summaryScore, highScoreBadge, practiceBadge);
 
   const summaryStats = el('div', 'summary-stats');
   const statBlastedVal = el('div', 'stat-value', '0');
@@ -323,10 +411,42 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
     }
   });
 
+  // ---------- NATIVE DELETE CONFIRMATION <dialog> ----------
+  const confirmDeleteDialog = el('dialog', 'pause-dialog');
+  confirmDeleteDialog.setAttribute('aria-labelledby', 'confirm-delete-title');
+  const confirmDeleteTitle = el('h1', undefined, 'Delete Player?');
+  confirmDeleteTitle.id = 'confirm-delete-title';
+  const confirmDeleteMsg = el('p', 'confirm-dialog-msg');
+  const confirmDeleteForm = el('form', 'pause-actions');
+  confirmDeleteForm.method = 'dialog';
+  const confirmDeleteBtn = el('button', 'btn-secondary btn-danger', 'Delete Player');
+  confirmDeleteBtn.value = 'delete';
+  const cancelDeleteBtn = el('button', 'btn-primary', 'Keep Player');
+  cancelDeleteBtn.value = 'cancel';
+  cancelDeleteBtn.autofocus = true;
+  confirmDeleteForm.append(cancelDeleteBtn, confirmDeleteBtn);
+  confirmDeleteDialog.append(confirmDeleteTitle, confirmDeleteMsg, confirmDeleteForm);
+
+  deleteInFormBtn.addEventListener('click', () => {
+    if (!editingProfileId || latestProfileCount <= 1) return;
+    confirmDeleteMsg.textContent = `Delete ${latestActiveProfile.name}? High scores and tricky facts will be lost.`;
+    confirmDeleteDialog.showModal();
+  });
+
+  confirmDeleteDialog.addEventListener('close', () => {
+    const action = confirmDeleteDialog.returnValue;
+    confirmDeleteDialog.returnValue = '';
+    if (action === 'delete' && editingProfileId) {
+      const targetId = editingProfileId;
+      closeProfileForm();
+      callbacks.onDeleteProfile(targetId);
+    }
+  });
+
   // Rotate-to-portrait notice
   const rotateNotice = el('div', 'rotate-notice', 'Rotate your device to portrait to play Factor Blaster');
 
-  root.append(menuScreen, playScreen, summaryScreen, pauseDialog, rotateNotice);
+  root.append(menuScreen, playScreen, summaryScreen, pauseDialog, confirmDeleteDialog, rotateNotice);
 
   let shakeTimer: number | null = null;
 
@@ -337,7 +457,7 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
       playScreen.classList.toggle('hidden', screen !== 'playing' && screen !== 'paused');
       summaryScreen.classList.toggle('hidden', screen !== 'summary');
     },
-    renderMenu(state: PersistedStateV1) {
+    renderMenu(state: PersistedStateV2) {
       const muteIcon = state.muted ? '🔇' : '🔊';
       menuMuteBtn.textContent = muteIcon;
       menuMuteBtn.setAttribute('aria-label', state.muted ? 'Unmute sound' : 'Mute sound');
@@ -345,7 +465,8 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
       playMuteBtn.setAttribute('aria-label', state.muted ? 'Unmute sound' : 'Mute sound');
 
       const active = getActiveProfile(state);
-      activeProfileIdForDelete = active.id;
+      latestActiveProfile = { id: active.id, name: active.name, avatar: active.avatar };
+      latestProfileCount = state.profiles.length;
 
       profileGrid.replaceChildren();
       for (const profile of state.profiles) {
@@ -356,24 +477,62 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
           el('span', undefined, AVATAR_GLYPHS[profile.avatar]),
           el('span', 'profile-chip-name', profile.name),
         );
-        chip.addEventListener('click', () => callbacks.onSelectProfile(profile.id));
+        chip.addEventListener('click', () => {
+          closeProfileForm();
+          callbacks.onSelectProfile(profile.id);
+        });
         profileGrid.append(chip);
       }
 
       newPlayerToggleBtn.disabled = state.profiles.length >= MAX_PROFILES;
-      deleteProfileBtn.disabled = state.profiles.length <= 1;
-      if (state.profiles.length >= MAX_PROFILES) {
-        profileForm.classList.add('hidden');
+      deleteInFormBtn.classList.toggle('hidden', formMode !== 'edit' || state.profiles.length <= 1);
+      if (state.profiles.length >= MAX_PROFILES && formMode === 'create') {
+        closeProfileForm();
       }
 
+      // Menu Tricky Facts strip (top 5 saved facts, hidden when empty)
+      if (active.trickyFacts.length === 0) {
+        trickyStrip.classList.add('hidden');
+      } else {
+        trickyStrip.classList.remove('hidden');
+        const topFacts = [...active.trickyFacts]
+          .sort((a, b) =>
+            b.count !== a.count ? b.count - a.count : b.lastMissedAt.localeCompare(a.lastMissedAt),
+          )
+          .slice(0, 5);
+        trickyStripList.replaceChildren();
+        for (const fact of topFacts) {
+          const pair = getSampleFactors(fact.product) ?? [2, 2];
+          trickyStripList.append(
+            el('span', 'tricky-pill', `${fact.product} = ${pair[0]} × ${pair[1]}`),
+          );
+        }
+      }
+
+      const fullCustom = isFullCustomRows(active.customRows);
       for (const tierId of TIER_IDS) {
         const entry = tierButtons.get(tierId);
         if (!entry) continue;
         entry.btn.setAttribute('aria-pressed', String(state.selectedTier === tierId));
-        entry.bestSpan.textContent = `Best: ${active.highScores[tierId]}`;
+        if (tierId === 'custom') {
+          entry.rangeSpan.textContent = fullCustom ? '2–12' : `${active.customRows.length} rows`;
+          entry.bestSpan.textContent = fullCustom ? `Best: ${active.highScores.custom}` : 'Practice';
+        } else {
+          entry.bestSpan.textContent = `Best: ${active.highScores[tierId]}`;
+        }
+      }
+
+      customRowsPanel.classList.toggle('hidden', state.selectedTier !== 'custom');
+      selectAllRowsBtn.disabled = fullCustom;
+      customRowsNote.classList.toggle('hidden', fullCustom);
+      const activeSet = new Set<number>(active.customRows);
+      for (const [row, btn] of rowToggleButtons) {
+        const isActive = activeSet.has(row);
+        btn.setAttribute('aria-pressed', String(isActive));
+        btn.disabled = isActive && active.customRows.length === 1;
       }
     },
-    renderHud(state: PersistedStateV1, run: RunState) {
+    renderHud(state: PersistedStateV2, run: RunState) {
       const active = getActiveProfile(state);
       hudAvatar.textContent = AVATAR_GLYPHS[active.avatar];
       hudName.textContent = active.name;
@@ -408,6 +567,11 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
       slotA.classList.toggle('is-filled', first !== undefined);
       slotB.textContent = '—';
       slotB.classList.remove('is-filled');
+      for (const [n, btn] of numberKeys) {
+        const isSelected = first === n;
+        btn.classList.toggle('is-selected', isSelected);
+        btn.setAttribute('aria-pressed', String(isSelected));
+      }
     },
     triggerSlotShake() {
       factorSlots.classList.remove('is-shaking');
@@ -424,7 +588,8 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
     },
     renderSummary(summary: RunSummary) {
       summaryScore.textContent = String(summary.score);
-      highScoreBadge.classList.toggle('hidden', !summary.isNewHighScore);
+      highScoreBadge.classList.toggle('hidden', !(summary.tracksHighScore && summary.isNewHighScore));
+      practiceBadge.classList.toggle('hidden', summary.tracksHighScore);
       statBlastedVal.textContent = String(summary.blastedCount);
       statStreakVal.textContent = String(summary.bestStreak);
       statWaveVal.textContent = String(summary.waveReached);

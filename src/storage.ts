@@ -1,13 +1,16 @@
 import {
+  ALL_TABLE_ROWS,
   AVATAR_IDS,
   type AvatarId,
   type KidProfile,
-  type PersistedStateV1,
+  type PersistedStateV2,
+  type TableRow,
   type TierId,
   type TrickyFactEntry,
 } from './types';
 
-export const STORAGE_KEY = 'factor-blaster:v1';
+export const STORAGE_KEY = 'factor-blaster:v2';
+export const LEGACY_STORAGE_KEY = 'factor-blaster:v1';
 export const MAX_PROFILES = 6;
 export const MAX_TRICKY_FACTS = 20;
 export const MAX_NAME_LENGTH = 12;
@@ -17,8 +20,9 @@ export interface StorageLike {
   setItem(key: string, value: string): void;
 }
 
-const VALID_TIERS: readonly TierId[] = ['starter', 'core', 'full'];
+const VALID_TIERS: readonly TierId[] = ['starter', 'core', 'custom'];
 const VALID_AVATAR_SET = new Set<string>(AVATAR_IDS);
+const VALID_ROW_SET = new Set<number>(ALL_TABLE_ROWS);
 
 const COMPOSITE_PRODUCTS = (() => {
   const set = new Set<number>();
@@ -50,6 +54,26 @@ export function sanitizeName(raw: string): string {
   return raw.trim().replace(/\s+/g, ' ').slice(0, MAX_NAME_LENGTH);
 }
 
+function normalizeCustomRows(raw: unknown): TableRow[] {
+  if (!Array.isArray(raw)) return [];
+  const unique = new Set<TableRow>();
+  for (const item of raw) {
+    if (typeof item === 'number' && Number.isInteger(item) && VALID_ROW_SET.has(item)) {
+      unique.add(item as TableRow);
+    }
+  }
+  return Array.from(unique).sort((a, b) => a - b);
+}
+
+export function sanitizeCustomRows(raw: unknown): TableRow[] {
+  const normalized = normalizeCustomRows(raw);
+  return normalized.length > 0 ? normalized : [...ALL_TABLE_ROWS];
+}
+
+export function isFullCustomRows(rows: readonly TableRow[]): boolean {
+  return normalizeCustomRows(rows).length === ALL_TABLE_ROWS.length;
+}
+
 function capTrickyFacts(entries: TrickyFactEntry[]): TrickyFactEntry[] {
   if (entries.length <= MAX_TRICKY_FACTS) return entries;
   const sorted = [...entries].sort((a, b) => {
@@ -69,16 +93,17 @@ export function createDefaultProfile(
     id,
     name: sanitizeName(name) || 'Player 1',
     avatar,
-    highScores: { starter: 0, core: 0, full: 0 },
+    highScores: { starter: 0, core: 0, custom: 0 },
+    customRows: [...ALL_TABLE_ROWS],
     trickyFacts: [],
     createdAt: nowIso,
   };
 }
 
-export function createDefaultState(nowIso = new Date().toISOString()): PersistedStateV1 {
+export function createDefaultState(nowIso = new Date().toISOString()): PersistedStateV2 {
   const defaultProfile = createDefaultProfile('p_default', 'Player 1', 'rocket', nowIso);
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     activeProfileId: defaultProfile.id,
     selectedTier: 'core',
     muted: false,
@@ -86,7 +111,7 @@ export function createDefaultState(nowIso = new Date().toISOString()): Persisted
   };
 }
 
-function parseProfile(value: unknown): KidProfile | null {
+function parseProfile(value: unknown, version: 1 | 2): KidProfile | null {
   if (!isPlainObject(value)) return null;
   if (typeof value.id !== 'string' || value.id.length === 0) return null;
   if (typeof value.name !== 'string') return null;
@@ -97,10 +122,11 @@ function parseProfile(value: unknown): KidProfile | null {
   if (!isPlainObject(value.highScores)) return null;
 
   const hs = value.highScores;
+  const thirdScore = version === 1 ? hs.full : hs.custom;
   if (
     !isNonNegativeInt(hs.starter) ||
     !isNonNegativeInt(hs.core) ||
-    !isNonNegativeInt(hs.full)
+    !isNonNegativeInt(thirdScore)
   ) {
     return null;
   }
@@ -133,17 +159,20 @@ function parseProfile(value: unknown): KidProfile | null {
       ? value.createdAt
       : new Date().toISOString();
 
+  const customRows = version === 2 ? sanitizeCustomRows(value.customRows) : [...ALL_TABLE_ROWS];
+
   return {
     id: value.id,
     name,
     avatar: value.avatar,
-    highScores: { starter: hs.starter, core: hs.core, full: hs.full },
+    highScores: { starter: hs.starter, core: hs.core, custom: thirdScore },
+    customRows,
     trickyFacts: capTrickyFacts(Array.from(trickyMap.values())),
     createdAt,
   };
 }
 
-export function parsePersistedState(raw: string): PersistedStateV1 | null {
+export function parsePersistedState(raw: string): PersistedStateV2 | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -152,15 +181,24 @@ export function parsePersistedState(raw: string): PersistedStateV1 | null {
   }
 
   if (!isPlainObject(parsed)) return null;
-  if (parsed.schemaVersion !== 1) return null;
+  const version = parsed.schemaVersion;
+  if (version !== 1 && version !== 2) return null;
   if (typeof parsed.muted !== 'boolean') return null;
-  if (!isTierId(parsed.selectedTier)) return null;
+
+  const rawTier = parsed.selectedTier;
+  const selectedTier: TierId | null =
+    version === 1 && rawTier === 'full'
+      ? 'custom'
+      : isTierId(rawTier)
+        ? rawTier
+        : null;
+  if (!selectedTier) return null;
   if (!Array.isArray(parsed.profiles)) return null;
 
   const profiles: KidProfile[] = [];
   const seenIds = new Set<string>();
   for (const rawProfile of parsed.profiles) {
-    const profile = parseProfile(rawProfile);
+    const profile = parseProfile(rawProfile, version);
     if (!profile || seenIds.has(profile.id)) continue;
     seenIds.add(profile.id);
     profiles.push(profile);
@@ -176,9 +214,9 @@ export function parsePersistedState(raw: string): PersistedStateV1 | null {
       : profiles[0].id;
 
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     activeProfileId,
-    selectedTier: parsed.selectedTier,
+    selectedTier,
     muted: parsed.muted,
     profiles,
   };
@@ -192,19 +230,27 @@ function getDefaultStorage(): StorageLike | null {
   }
 }
 
-export function loadState(storage: StorageLike | null = getDefaultStorage()): PersistedStateV1 {
+export function loadState(storage: StorageLike | null = getDefaultStorage()): PersistedStateV2 {
   if (!storage) return createDefaultState();
   try {
-    const raw = storage.getItem(STORAGE_KEY);
-    if (raw === null) return createDefaultState();
-    return parsePersistedState(raw) ?? createDefaultState();
+    const rawV2 = storage.getItem(STORAGE_KEY);
+    if (rawV2 !== null) {
+      const parsedV2 = parsePersistedState(rawV2);
+      if (parsedV2) return parsedV2;
+    }
+    const rawV1 = storage.getItem(LEGACY_STORAGE_KEY);
+    if (rawV1 !== null) {
+      const migrated = parsePersistedState(rawV1);
+      if (migrated) return migrated;
+    }
+    return createDefaultState();
   } catch {
     return createDefaultState();
   }
 }
 
 export function saveState(
-  state: PersistedStateV1,
+  state: PersistedStateV2,
   storage: StorageLike | null = getDefaultStorage(),
 ): boolean {
   if (!storage) return false;
@@ -216,15 +262,15 @@ export function saveState(
   }
 }
 
-export function getActiveProfile(state: PersistedStateV1): KidProfile {
+export function getActiveProfile(state: PersistedStateV2): KidProfile {
   return state.profiles.find((p) => p.id === state.activeProfileId) ?? state.profiles[0];
 }
 
 export function upsertProfile(
-  state: PersistedStateV1,
+  state: PersistedStateV2,
   input: { id?: string; name: string; avatar: AvatarId },
   nowIso = new Date().toISOString(),
-): PersistedStateV1 | null {
+): PersistedStateV2 | null {
   const name = sanitizeName(input.name);
   if (name.length === 0) return null;
 
@@ -248,7 +294,24 @@ export function upsertProfile(
   };
 }
 
-export function deleteProfile(state: PersistedStateV1, profileId: string): PersistedStateV1 {
+export function updateCustomRows(
+  state: PersistedStateV2,
+  profileId: string,
+  rows: readonly TableRow[],
+): PersistedStateV2 {
+  const normalized = normalizeCustomRows(rows);
+  if (normalized.length === 0) return state;
+  const idx = state.profiles.findIndex((p) => p.id === profileId);
+  if (idx === -1) return state;
+  return {
+    ...state,
+    profiles: state.profiles.map((p, i) =>
+      i === idx ? { ...p, customRows: normalized } : p,
+    ),
+  };
+}
+
+export function deleteProfile(state: PersistedStateV2, profileId: string): PersistedStateV2 {
   if (state.profiles.length <= 1) return state;
   const nextProfiles = state.profiles.filter((p) => p.id !== profileId);
   if (nextProfiles.length === state.profiles.length) return state;
