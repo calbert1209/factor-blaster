@@ -202,7 +202,7 @@ Best on every axis: Canvas gives smooth 60fps asteroid, laser, and particle rend
 
 ## Verified Facts
 
-- v1 is implemented in `/Users/albert/Projects/factor-blaster` with TypeScript, Vite, Vitest, HTML5 Canvas, and DOM controls.
+- The app is implemented in this repository (`./`) with TypeScript, Vite, Vitest, HTML5 Canvas, and DOM controls.
 - `src/storage.ts` already implements `upsertProfile` with optional `id` for updating an existing player's name and avatar without losing scores or `trickyFacts`.
 - Even a single toggled Table Row in Custom Tier (e.g., `7×` paired with `2–12`) produces 11 distinct composite products (`14` through `84`), which is more than `Starter` (`2–5`, 10 distinct products), so existing duplicate avoidance and max-4 concurrent asteroid pacing work without modification.
 

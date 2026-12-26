@@ -440,7 +440,7 @@ Not required on mobile, no extra UI chrome: `Escape` toggles pause during `'play
 
 ## Verified Facts
 
-- v1 is implemented in `/Users/albert/Projects/factor-blaster` with TypeScript, Vite, Vitest, HTML5 Canvas, and DOM controls.
+- The app is implemented in this repository (`./`) with TypeScript, Vite, Vitest, HTML5 Canvas, and DOM controls.
 - `src/storage.ts` already supports profile editing via `upsertProfile` with an optional `id`.
 - A single toggled Custom Tier Table Row (e.g., `7×` paired with `2–12`) yields 11 distinct composite products, exceeding `starter`'s 10 products.
 
