@@ -1,16 +1,19 @@
 import {
   ALL_TABLE_ROWS,
   AVATAR_IDS,
+  THEME_IDS,
   type AvatarId,
   type KidProfile,
   type PersistedStateV2,
   type TableRow,
+  type ThemeId,
   type TierId,
   type TrickyFactEntry,
 } from './types';
 
 export const STORAGE_KEY = 'factor-blaster:v2';
 export const LEGACY_STORAGE_KEY = 'factor-blaster:v1';
+export const DEFAULT_THEME: ThemeId = 'atomic-purple';
 export const MAX_PROFILES = 6;
 export const MAX_TRICKY_FACTS = 20;
 export const MAX_NAME_LENGTH = 12;
@@ -22,6 +25,7 @@ export interface StorageLike {
 
 const VALID_TIERS: readonly TierId[] = ['starter', 'core', 'custom'];
 const VALID_AVATAR_SET = new Set<string>(AVATAR_IDS);
+const VALID_THEME_SET = new Set<string>(THEME_IDS);
 const VALID_ROW_SET = new Set<number>(ALL_TABLE_ROWS);
 
 const COMPOSITE_PRODUCTS = (() => {
@@ -44,6 +48,10 @@ function isTierId(value: unknown): value is TierId {
 
 function isAvatarId(value: unknown): value is AvatarId {
   return typeof value === 'string' && VALID_AVATAR_SET.has(value);
+}
+
+function isThemeId(value: unknown): value is ThemeId {
+  return typeof value === 'string' && VALID_THEME_SET.has(value);
 }
 
 function isNonNegativeInt(value: unknown): value is number {
@@ -88,11 +96,13 @@ export function createDefaultProfile(
   name = 'Player 1',
   avatar: AvatarId = 'rocket',
   nowIso = new Date().toISOString(),
+  theme: ThemeId = DEFAULT_THEME,
 ): KidProfile {
   return {
     id,
     name: sanitizeName(name) || 'Player 1',
     avatar,
+    theme,
     highScores: { starter: 0, core: 0, custom: 0 },
     customRows: [...ALL_TABLE_ROWS],
     trickyFacts: [],
@@ -160,11 +170,13 @@ function parseProfile(value: unknown, version: 1 | 2): KidProfile | null {
       : new Date().toISOString();
 
   const customRows = version === 2 ? sanitizeCustomRows(value.customRows) : [...ALL_TABLE_ROWS];
+  const theme = isThemeId(value.theme) ? value.theme : DEFAULT_THEME;
 
   return {
     id: value.id,
     name,
     avatar: value.avatar,
+    theme,
     highScores: { starter: hs.starter, core: hs.core, custom: thirdScore },
     customRows,
     trickyFacts: capTrickyFacts(Array.from(trickyMap.values())),
@@ -308,6 +320,20 @@ export function updateCustomRows(
     profiles: state.profiles.map((p, i) =>
       i === idx ? { ...p, customRows: normalized } : p,
     ),
+  };
+}
+
+export function updateProfileTheme(
+  state: PersistedStateV2,
+  profileId: string,
+  theme: ThemeId,
+): PersistedStateV2 {
+  if (!isThemeId(theme)) return state;
+  const idx = state.profiles.findIndex((p) => p.id === profileId);
+  if (idx === -1 || state.profiles[idx].theme === theme) return state;
+  return {
+    ...state,
+    profiles: state.profiles.map((p, i) => (i === idx ? { ...p, theme } : p)),
   };
 }
 

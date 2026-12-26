@@ -59,6 +59,21 @@ describe('spawner', () => {
     expect(picked?.product).toBe(9);
   });
 
+  it('skips recently solved products even with max tricky weight and falls back safely', () => {
+    const pool = [
+      { product: 12, sampleFactors: [3, 4] as [number, number] },
+      { product: 25, sampleFactors: [5, 5] as [number, number] },
+    ];
+    const tricky = [{ product: 12, count: 9, lastMissedAt: '2026-12-26T00:00:00.000Z' }];
+    // Product 12 is on recent-solved cooldown, so 25 must be picked regardless of roll
+    expect(pickWeightedProduct(pool, new Set(), tricky, () => 0, [12])?.product).toBe(25);
+    expect(pickWeightedProduct(pool, new Set(), tricky, () => 0.99, [12])?.product).toBe(25);
+
+    // If all non-active products are in recent cooldown, fall back to non-active (never active)
+    expect(pickWeightedProduct(pool, new Set([25]), [], () => 0, [12])?.product).toBe(12);
+    expect(pickWeightedProduct(pool, new Set([12, 25]), [], () => 0, [12])).toBeNull();
+  });
+
   it('applies adaptive weight up to 4.0 for tricky facts', () => {
     const pool = [
       { product: 12, sampleFactors: [3, 4] as [number, number] },

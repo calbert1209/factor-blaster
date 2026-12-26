@@ -5,7 +5,17 @@ import type {
   LaserShot,
   PlayfieldLayout,
   RunState,
+  ThemeId,
 } from './types';
+
+const THEME_CANVAS_BG: Record<ThemeId, [string, string, string]> = {
+  'atomic-purple': ['#09071c', '#120d2e', '#1e1646'],
+  bondi: ['#051116', '#0a1c24', '#122c36'],
+  hotline: ['#060d20', '#0c1836', '#162852'],
+  clear: ['#05130d', '#0b2117', '#133324'],
+  strawberry: ['#160711', '#240d1d', '#36162b'],
+  'sixteen-bit': ['#0b0a14', '#141222', '#201d34'],
+};
 
 interface Star {
   xNorm: number;
@@ -78,6 +88,7 @@ export class CanvasRenderer {
   private readonly reducedMotionQuery: MediaQueryList | null;
   private layout: PlayfieldLayout = { width: 360, height: 420 };
   private turretAngleRad = -Math.PI / 2;
+  private theme: ThemeId = 'atomic-purple';
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -95,6 +106,10 @@ export class CanvasRenderer {
     } else {
       this.resizeObserver = null;
     }
+  }
+
+  setTheme(theme: ThemeId): void {
+    this.theme = theme;
   }
 
   getLayout(): PlayfieldLayout {
@@ -145,11 +160,12 @@ export class CanvasRenderer {
       ctx.translate((Math.random() - 0.5) * 2 * mag, (Math.random() - 0.5) * 2 * mag);
     }
 
-    // Background deep indigo gradient
+    // Theme-tinted deep arcade screen gradient
+    const [bgTop, bgMid, bgBot] = THEME_CANVAS_BG[this.theme];
     const bg = ctx.createLinearGradient(0, 0, 0, height);
-    bg.addColorStop(0, '#070b1e');
-    bg.addColorStop(0.65, '#0b1026');
-    bg.addColorStop(1, '#14193c');
+    bg.addColorStop(0, bgTop);
+    bg.addColorStop(0.65, bgMid);
+    bg.addColorStop(1, bgBot);
     ctx.fillStyle = bg;
     ctx.fillRect(-10, -10, width + 20, height + 20);
 

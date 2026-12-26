@@ -15,6 +15,7 @@ import {
   saveState,
   updateCustomRows,
   updateHighScore,
+  updateProfileTheme,
   upsertProfile,
 } from './storage';
 import { createUI } from './ui';
@@ -26,6 +27,7 @@ import {
   type RunState,
   type ScreenState,
   type TableRow,
+  type ThemeId,
   type TierId,
 } from './types';
 
@@ -105,6 +107,7 @@ function bootstrap(): void {
     stopLoop();
     ui.closePauseDialog();
     const active = getActiveProfile(persisted);
+    renderer?.setTheme(active.theme);
     run = createRunState(persisted.selectedTier, active.customRows);
     screen = 'playing';
     ui.setScreen('playing');
@@ -176,6 +179,7 @@ function bootstrap(): void {
       if (persisted.profiles.some((p) => p.id === profileId)) {
         persisted = { ...persisted, activeProfileId: profileId };
         persist();
+        renderer?.setTheme(getActiveProfile(persisted).theme);
         ui.renderMenu(persisted);
       }
     },
@@ -184,6 +188,7 @@ function bootstrap(): void {
       if (!next) return;
       persisted = next;
       persist();
+      renderer?.setTheme(getActiveProfile(persisted).theme);
       ui.renderMenu(persisted);
     },
     onUpdateProfile(profileId: string, name: string, avatar: AvatarId) {
@@ -198,6 +203,16 @@ function bootstrap(): void {
       if (next === persisted) return;
       persisted = next;
       persist();
+      renderer?.setTheme(getActiveProfile(persisted).theme);
+      ui.renderMenu(persisted);
+    },
+    onSelectTheme(theme: ThemeId) {
+      const active = getActiveProfile(persisted);
+      const next = updateProfileTheme(persisted, active.id, theme);
+      if (next === persisted) return;
+      persisted = next;
+      persist();
+      renderer?.setTheme(theme);
       ui.renderMenu(persisted);
     },
     onSelectTier(tier: TierId) {
@@ -293,6 +308,7 @@ function bootstrap(): void {
   });
 
   renderer = new CanvasRenderer(ui.canvas);
+  renderer.setTheme(getActiveProfile(persisted).theme);
 
   // Initial menu state
   ui.setScreen('menu');

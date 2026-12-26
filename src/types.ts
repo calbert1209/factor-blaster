@@ -44,6 +44,17 @@ export const AVATAR_IDS = ['rocket', 'comet', 'star', 'planet', 'bot', 'ufo'] as
 
 export type AvatarId = (typeof AVATAR_IDS)[number];
 
+export const THEME_IDS = [
+  'atomic-purple',
+  'bondi',
+  'hotline',
+  'clear',
+  'strawberry',
+  'sixteen-bit',
+] as const;
+
+export type ThemeId = (typeof THEME_IDS)[number];
+
 export type ScreenState = 'menu' | 'playing' | 'paused' | 'summary';
 
 export interface ProductEntry {
@@ -133,6 +144,8 @@ export interface RunState {
   particles: Particle[];
   banner: FeedbackBanner | null;
   selectedFactors: [number] | [];
+  /** FIFO list of the most recently solved products (cooldown against immediate respawn). */
+  recentSolvedProducts: number[];
   /** Product -> count of shield-loss impacts during this Run only. */
   runMissedCounts: Record<number, number>;
   nextEntityId: number;
@@ -163,6 +176,7 @@ export interface KidProfile {
   id: string;
   name: string;
   avatar: AvatarId;
+  theme: ThemeId;
   highScores: Record<TierId, number>;
   customRows: TableRow[];
   trickyFacts: TrickyFactEntry[];

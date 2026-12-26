@@ -4,6 +4,7 @@ import { MAX_NAME_LENGTH, MAX_PROFILES, getActiveProfile, isFullCustomRows } fro
 import {
   ALL_TABLE_ROWS,
   AVATAR_IDS,
+  THEME_IDS,
   TIER_CONFIGS,
   type AvatarId,
   type PersistedStateV2,
@@ -11,17 +12,28 @@ import {
   type RunSummary,
   type ScreenState,
   type TableRow,
+  type ThemeId,
   type TierId,
 } from './types';
 
 const PAD_LAYOUT: ReadonlyArray<number | 'clear'> = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 'clear'];
 const TIER_IDS: readonly TierId[] = ['starter', 'core', 'custom'];
 
+const THEME_META: Record<ThemeId, { label: string; swatch: string; statusBar: string }> = {
+  'atomic-purple': { label: 'Atomic Purple', swatch: '#8b63db', statusBar: '#2f214a' },
+  bondi: { label: 'Bondi', swatch: '#27b0ba', statusBar: '#162429' },
+  hotline: { label: 'Hotline', swatch: '#3b6ef0', statusBar: '#142342' },
+  clear: { label: 'Clear', swatch: '#9db4bd', statusBar: '#133627' },
+  strawberry: { label: 'Strawberry', swatch: '#f0569a', statusBar: '#2b1622' },
+  'sixteen-bit': { label: 'Sixteen Bit', swatch: '#b5a9e6', statusBar: '#26252e' },
+};
+
 export interface UICallbacks {
   onSelectProfile(profileId: string): void;
   onCreateProfile(name: string, avatar: AvatarId): void;
   onUpdateProfile(profileId: string, name: string, avatar: AvatarId): void;
   onDeleteProfile(profileId: string): void;
+  onSelectTheme(theme: ThemeId): void;
   onSelectTier(tier: TierId): void;
   onToggleCustomRow(row: TableRow): void;
   onSelectAllCustomRows(): void;
@@ -204,7 +216,30 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
     closeProfileForm();
   });
 
-  profilePanel.append(profileHeading, profileGrid, profileActions, profileForm);
+  // Shell theme swatch picker (per player, instant 1-tap preview)
+  const themeSwatchRow = el('div', 'theme-swatch-row');
+  const themeSwatchLabel = el('span', 'theme-swatch-label', 'Shell');
+  const themeSwatches = el('div', 'theme-swatches');
+  themeSwatches.setAttribute('role', 'group');
+  themeSwatches.setAttribute('aria-label', 'Shell theme');
+  const themeButtons = new Map<ThemeId, HTMLButtonElement>();
+  for (const themeId of THEME_IDS) {
+    const meta = THEME_META[themeId];
+    const btn = el('button', 'theme-swatch');
+    btn.type = 'button';
+    btn.title = meta.label;
+    btn.setAttribute('aria-label', `${meta.label} shell`);
+    btn.setAttribute('aria-pressed', 'false');
+    const dot = el('span', 'theme-swatch-dot');
+    dot.style.setProperty('--swatch-color', meta.swatch);
+    btn.append(dot);
+    btn.addEventListener('click', () => callbacks.onSelectTheme(themeId));
+    themeButtons.set(themeId, btn);
+    themeSwatches.append(btn);
+  }
+  themeSwatchRow.append(themeSwatchLabel, themeSwatches);
+
+  profilePanel.append(profileHeading, profileGrid, themeSwatchRow, profileActions, profileForm);
 
   // Compact Tricky Facts strip on menu (hidden when empty)
   const trickyStrip = el('div', 'panel tricky-strip hidden');
@@ -465,6 +500,16 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
       lastHudMuted = state.muted;
 
       const active = getActiveProfile(state);
+      root.dataset.theme = active.theme;
+      const themeMeta = THEME_META[active.theme];
+      const themeColorEl = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+      if (themeColorEl) {
+        themeColorEl.content = themeMeta.statusBar;
+      }
+      for (const [themeId, btn] of themeButtons) {
+        btn.setAttribute('aria-pressed', String(themeId === active.theme));
+      }
+
       latestActiveProfile = { id: active.id, name: active.name, avatar: active.avatar };
       latestProfileCount = state.profiles.length;
 
@@ -570,10 +615,12 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
     },
     setPadTier(tier: TierId) {
       const maxFactor = TIER_CONFIGS[tier].maxFactor;
+      factorPad.dataset.tier = tier;
       for (const [n, btn] of numberKeys) {
         const disabled = n > maxFactor;
         btn.disabled = disabled;
         btn.setAttribute('aria-disabled', String(disabled));
+        btn.classList.toggle('hidden', disabled);
       }
     },
     renderSelectedFactors(selected: readonly number[]) {

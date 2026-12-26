@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_THEME,
   LEGACY_STORAGE_KEY,
   MAX_PROFILES,
   MAX_TRICKY_FACTS,
@@ -16,6 +17,7 @@ import {
   saveState,
   updateCustomRows,
   updateHighScore,
+  updateProfileTheme,
   upsertProfile,
   type StorageLike,
 } from '../src/storage';
@@ -175,6 +177,32 @@ describe('storage', () => {
 
     const unchanged = updateCustomRows(state, id, []);
     expect(unchanged.profiles[0].customRows).toEqual([7, 9]);
+  });
+
+  it('defaults missing/invalid profile theme to atomic-purple and updates per profile', () => {
+    let state = createDefaultState();
+    expect(state.profiles[0].theme).toBe(DEFAULT_THEME);
+
+    state = upsertProfile(state, { name: 'Maya', avatar: 'star' })!;
+    const firstId = state.profiles[0].id;
+    const secondId = state.profiles[1].id;
+    state = updateProfileTheme(state, secondId, 'bondi');
+    expect(state.profiles[0].theme).toBe('atomic-purple');
+    expect(state.profiles[1].theme).toBe('bondi');
+
+    const store = createMemoryStorage();
+    saveState(state, store);
+    const reloaded = loadState(store);
+    expect(reloaded.profiles[0].theme).toBe('atomic-purple');
+    expect(reloaded.profiles[1].theme).toBe('bondi');
+
+    const legacyV2WithoutTheme = JSON.stringify({
+      ...state,
+      profiles: [{ ...state.profiles[0], theme: 'nonexistent-theme' }],
+    });
+    const parsed = parsePersistedState(legacyV2WithoutTheme);
+    expect(parsed?.profiles[0].id).toBe(firstId);
+    expect(parsed?.profiles[0].theme).toBe(DEFAULT_THEME);
   });
 
   it('disallows deleting the last remaining profile', () => {

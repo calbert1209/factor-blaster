@@ -150,6 +150,47 @@ describe('engine', () => {
     expect(stepped.state.elapsedMs).toBe(0);
   });
 
+  it('prevents immediate respawn of recently solved products and never spawns on-screen duplicates', () => {
+    const profile = {
+      ...createDefaultProfile(),
+      trickyFacts: [{ product: 4, count: 10, lastMissedAt: '2026-12-26T00:00:00.000Z' }],
+    };
+    let state = {
+      ...createRunState('starter'),
+      asteroids: [withAsteroid(4, 0.5, 1)],
+    };
+
+    // Solve product 4 -> enters recentSolvedProducts
+    const hit = submitFactorPair(state, profile, 2, 2, LAYOUT, () => 0);
+    expect(hit.outcome).toBe('hit');
+    expect(hit.state.recentSolvedProducts).toEqual([4]);
+
+    // Immediate next spawn with rng=0 (would pick first pool item = 4 if not excluded) must skip 4
+    state = { ...hit.state, spawnTimerMs: 0 };
+    const spawned = stepRun(state, hit.profile, 16, () => 0);
+    expect(spawned.state.asteroids).toHaveLength(1);
+    expect(spawned.state.asteroids[0].product).not.toBe(4);
+
+    // Solving 3 more distinct products rotates 4 out of the 3-item cooldown window
+    let cur = hit.state;
+    for (const [a, b, prod] of [
+      [2, 3, 6],
+      [2, 4, 8],
+      [3, 3, 9],
+    ] as const) {
+      cur = { ...cur, asteroids: [withAsteroid(prod, 0.4, prod)] };
+      cur = submitFactorPair(cur, profile, a, b, LAYOUT, () => 0).state;
+    }
+    expect(cur.recentSolvedProducts).toEqual([6, 8, 9]);
+
+    // Now product 4 is eligible again and never duplicates an active asteroid
+    const respawned = stepRun({ ...cur, spawnTimerMs: 0 }, profile, 16, () => 0);
+    expect(respawned.state.asteroids[0].product).toBe(4);
+    const secondSpawn = stepRun({ ...respawned.state, spawnTimerMs: 0 }, profile, 16, () => 0);
+    const productsOnScreen = secondSpawn.state.asteroids.map((a) => a.product);
+    expect(new Set(productsOnScreen).size).toBe(productsOnScreen.length);
+  });
+
   it('builds run summary with top 3 missed facts sorted descending', () => {
     const state = {
       ...createRunState('custom'),

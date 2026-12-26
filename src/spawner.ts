@@ -34,9 +34,19 @@ export function pickWeightedProduct(
   activeProducts: ReadonlySet<number>,
   trickyFacts: readonly TrickyFactEntry[],
   rng: () => number = Math.random,
+  excludedRecent: readonly number[] = [],
 ): ProductEntry | null {
-  const eligible = pool.filter((entry) => !activeProducts.has(entry.product));
-  if (eligible.length === 0) return null;
+  const notActive = pool.filter((entry) => !activeProducts.has(entry.product));
+  if (notActive.length === 0) return null;
+
+  let eligible = notActive;
+  if (excludedRecent.length > 0) {
+    const recentSet = new Set(excludedRecent);
+    const preferred = notActive.filter((entry) => !recentSet.has(entry.product));
+    if (preferred.length > 0) {
+      eligible = preferred;
+    }
+  }
 
   const trickyCounts = new Map<number, number>();
   for (const entry of trickyFacts) {

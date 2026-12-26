@@ -41,6 +41,7 @@ const MISS_BANNER_TTL_MS = 1100;
 const WAVE_BANNER_TTL_MS = 1200;
 const SHIELD_BANNER_TTL_MS = 1300;
 const RESUME_COUNTDOWN_MS = 1500;
+const RECENT_SOLVED_COOLDOWN = 3;
 const EMPTY_SKY_CLAMP_MS = 350;
 const SCREEN_SHAKE_MS = 260;
 const BLASTER_MARGIN_BOTTOM = 26;
@@ -84,6 +85,7 @@ export function createRunState(tier: TierId, customRows?: readonly TableRow[]): 
     particles: [],
     banner: null,
     selectedFactors: [],
+    recentSolvedProducts: [],
     runMissedCounts: {},
     nextEntityId: 1,
     screenShakeMs: 0,
@@ -249,7 +251,13 @@ export function stepRun(
     if (spawnTimerMs <= 0 && remainingAsteroids.length < maxConcurrent) {
       const pool = getProductPool(state.tier, state.customRows);
       const activeProducts = new Set(remainingAsteroids.map((a) => a.product));
-      const picked = pickWeightedProduct(pool, activeProducts, nextProfile.trickyFacts, rng);
+      const picked = pickWeightedProduct(
+        pool,
+        activeProducts,
+        nextProfile.trickyFacts,
+        rng,
+        state.recentSolvedProducts,
+      );
       if (picked) {
         const xNorm = pickSpawnX(remainingAsteroids, rng);
         const speedNormPerSec = fallSpeedForWave(state.tier, state.wave);
@@ -373,6 +381,11 @@ export function submitFactorPair(
     const spawnTimerMs =
       remaining.length === 0 ? Math.min(state.spawnTimerMs, EMPTY_SKY_CLAMP_MS) : state.spawnTimerMs;
 
+    const recentSolvedProducts = [
+      ...state.recentSolvedProducts.filter((p) => p !== product),
+      product,
+    ].slice(-RECENT_SOLVED_COOLDOWN);
+
     return {
       state: {
         ...state,
@@ -389,6 +402,7 @@ export function submitFactorPair(
         particles,
         banner,
         selectedFactors: [],
+        recentSolvedProducts,
         nextEntityId,
       },
       profile: decrementTrickyFact(profile, product),
