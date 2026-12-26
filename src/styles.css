@@ -369,7 +369,7 @@ input:focus-visible {
 }
 
 .shield-icon-full {
-  filter: drop-shadow(0 0 5px rgba(34, 211, 238, 0.45));
+  filter: drop-shadow(0 0 5px var(--cg-primary-glow));
 }
 
 /* ---------- Profiles & Shell Theme Swatches ---------- */

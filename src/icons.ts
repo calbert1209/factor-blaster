@@ -48,24 +48,24 @@ const AVATAR_SVGS: Record<AvatarId, string> = {
 
 const CONTROL_SVGS: Record<ControlIconId, string> = {
   soundOn: `${SVG_OPEN}
-    <path d="M4.5 9.5H8.5L13.5 5.5V18.5L8.5 14.5H4.5Z" fill="#22d3ee" fill-opacity="0.22" stroke="#22d3ee"/>
-    <path d="M16.5 9C17.8 10.3 17.8 13.7 16.5 15" stroke="#67e8f9"/>
-    <path d="M19 6.5C21.3 9.2 21.3 14.8 19 17.5" stroke="#67e8f9" stroke-opacity="0.75"/>
+    <path d="M4.5 9.5H8.5L13.5 5.5V18.5L8.5 14.5H4.5Z" fill="var(--cg-primary)" fill-opacity="0.28" stroke="currentColor"/>
+    <path d="M16.5 9C17.8 10.3 17.8 13.7 16.5 15" stroke="var(--cg-primary)"/>
+    <path d="M19 6.5C21.3 9.2 21.3 14.8 19 17.5" stroke="var(--cg-primary)" stroke-opacity="0.75"/>
   </svg>`,
   soundOff: `${SVG_OPEN}
-    <path d="M4.5 9.5H8.5L13.5 5.5V18.5L8.5 14.5H4.5Z" fill="#94a3b8" fill-opacity="0.18" stroke="#94a3b8"/>
-    <path d="M16.5 9.5L21 14.5M21 9.5L16.5 14.5" stroke="#fb7185"/>
+    <path d="M4.5 9.5H8.5L13.5 5.5V18.5L8.5 14.5H4.5Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity="0.6"/>
+    <path d="M16.5 9.5L21 14.5M21 9.5L16.5 14.5" stroke="var(--cg-danger)"/>
   </svg>`,
   pause: `${SVG_OPEN}
-    <rect x="6" y="4.5" width="4.5" height="15" rx="1.4" fill="#22d3ee" fill-opacity="0.22" stroke="#22d3ee"/>
-    <rect x="13.5" y="4.5" width="4.5" height="15" rx="1.4" fill="#22d3ee" fill-opacity="0.22" stroke="#22d3ee"/>
+    <rect x="6" y="4.5" width="4.5" height="15" rx="1.4" fill="var(--cg-primary)" fill-opacity="0.28" stroke="currentColor"/>
+    <rect x="13.5" y="4.5" width="4.5" height="15" rx="1.4" fill="var(--cg-primary)" fill-opacity="0.28" stroke="currentColor"/>
   </svg>`,
   shieldFull: `${SVG_OPEN}
-    <path d="M12 2.8L19.5 5.8V11.6C19.5 16.4 16.2 19.8 12 21.4C7.8 19.8 4.5 16.4 4.5 11.6V5.8Z" fill="#22d3ee" fill-opacity="0.28" stroke="#22d3ee"/>
-    <path d="M12 6.2V17.4" stroke="#e0f2fe" stroke-opacity="0.55"/>
+    <path d="M12 2.8L19.5 5.8V11.6C19.5 16.4 16.2 19.8 12 21.4C7.8 19.8 4.5 16.4 4.5 11.6V5.8Z" fill="var(--cg-primary)" fill-opacity="0.3" stroke="var(--cg-primary)"/>
+    <path d="M12 6.2V17.4" stroke="var(--cg-text)" stroke-opacity="0.55"/>
   </svg>`,
   shieldEmpty: `${SVG_OPEN}
-    <path d="M12 2.8L19.5 5.8V11.6C19.5 16.4 16.2 19.8 12 21.4C7.8 19.8 4.5 16.4 4.5 11.6V5.8Z" fill="none" stroke="#64748b" stroke-opacity="0.5" stroke-dasharray="2.5 2.5"/>
+    <path d="M12 2.8L19.5 5.8V11.6C19.5 16.4 16.2 19.8 12 21.4C7.8 19.8 4.5 16.4 4.5 11.6V5.8Z" fill="none" stroke="var(--cg-muted)" stroke-opacity="0.55" stroke-dasharray="2.5 2.5"/>
   </svg>`,
 };
 
