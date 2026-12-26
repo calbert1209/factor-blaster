@@ -1,3 +1,4 @@
+import { createAvatarIcon, createControlIcon } from './icons';
 import { getSampleFactors } from './math';
 import { MAX_NAME_LENGTH, MAX_PROFILES, getActiveProfile, isFullCustomRows } from './storage';
 import {
@@ -12,15 +13,6 @@ import {
   type TableRow,
   type TierId,
 } from './types';
-
-export const AVATAR_GLYPHS: Record<AvatarId, string> = {
-  rocket: '🚀',
-  comet: '☄️',
-  star: '⭐',
-  planet: '🪐',
-  bot: '🤖',
-  ufo: '🛸',
-};
 
 const PAD_LAYOUT: ReadonlyArray<number | 'clear'> = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 'clear'];
 const TIER_IDS: readonly TierId[] = ['starter', 'core', 'custom'];
@@ -130,8 +122,9 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
     }
   };
   for (const avatarId of AVATAR_IDS) {
-    const btn = el('button', 'avatar-btn', AVATAR_GLYPHS[avatarId]);
+    const btn = el('button', 'avatar-btn');
     btn.type = 'button';
+    btn.append(createAvatarIcon(avatarId));
     btn.setAttribute('aria-label', `Avatar ${avatarId}`);
     btn.setAttribute('aria-pressed', String(avatarId === pendingAvatar));
     btn.addEventListener('click', () => {
@@ -298,8 +291,9 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
   playMuteBtn.type = 'button';
   playMuteBtn.setAttribute('aria-label', 'Toggle sound');
   playMuteBtn.addEventListener('click', () => callbacks.onToggleMute());
-  const pauseBtn = el('button', 'icon-btn', '⏸');
+  const pauseBtn = el('button', 'icon-btn');
   pauseBtn.type = 'button';
+  pauseBtn.append(createControlIcon('pause'));
   pauseBtn.setAttribute('aria-label', 'Pause game');
   pauseBtn.addEventListener('click', () => callbacks.onPauseToggle());
   hudControls.append(playMuteBtn, pauseBtn);
@@ -449,6 +443,14 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
   root.append(menuScreen, playScreen, summaryScreen, pauseDialog, confirmDeleteDialog, rotateNotice);
 
   let shakeTimer: number | null = null;
+  let lastHudAvatar: AvatarId | null = null;
+  let lastHudShields: number | null = null;
+  let lastHudMuted: boolean | null = null;
+
+  const setMuteButton = (btn: HTMLButtonElement, muted: boolean) => {
+    btn.replaceChildren(createControlIcon(muted ? 'soundOff' : 'soundOn'));
+    btn.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound');
+  };
 
   return {
     canvas,
@@ -458,11 +460,9 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
       summaryScreen.classList.toggle('hidden', screen !== 'summary');
     },
     renderMenu(state: PersistedStateV2) {
-      const muteIcon = state.muted ? '🔇' : '🔊';
-      menuMuteBtn.textContent = muteIcon;
-      menuMuteBtn.setAttribute('aria-label', state.muted ? 'Unmute sound' : 'Mute sound');
-      playMuteBtn.textContent = muteIcon;
-      playMuteBtn.setAttribute('aria-label', state.muted ? 'Unmute sound' : 'Mute sound');
+      setMuteButton(menuMuteBtn, state.muted);
+      setMuteButton(playMuteBtn, state.muted);
+      lastHudMuted = state.muted;
 
       const active = getActiveProfile(state);
       latestActiveProfile = { id: active.id, name: active.name, avatar: active.avatar };
@@ -474,7 +474,7 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
         chip.type = 'button';
         chip.setAttribute('aria-pressed', String(profile.id === active.id));
         chip.append(
-          el('span', undefined, AVATAR_GLYPHS[profile.avatar]),
+          createAvatarIcon(profile.avatar),
           el('span', 'profile-chip-name', profile.name),
         );
         chip.addEventListener('click', () => {
@@ -534,7 +534,10 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
     },
     renderHud(state: PersistedStateV2, run: RunState) {
       const active = getActiveProfile(state);
-      hudAvatar.textContent = AVATAR_GLYPHS[active.avatar];
+      if (lastHudAvatar !== active.avatar) {
+        hudAvatar.replaceChildren(createAvatarIcon(active.avatar, 'ui-icon hud-avatar-icon'));
+        lastHudAvatar = active.avatar;
+      }
       hudName.textContent = active.name;
       hudScore.textContent = String(run.score);
 
@@ -544,14 +547,26 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
         hudMult.classList.add(`mult-${run.multiplier}`);
       }
 
-      const filled = '🛡️'.repeat(run.shields);
-      const empty = '▫️'.repeat(3 - run.shields);
-      hudShields.textContent = filled + empty;
-      hudShields.setAttribute('aria-label', `${run.shields} of 3 shields remaining`);
+      if (lastHudShields !== run.shields) {
+        const shieldIcons: SVGSVGElement[] = [];
+        for (let i = 0; i < 3; i++) {
+          const isFull = i < run.shields;
+          shieldIcons.push(
+            createControlIcon(
+              isFull ? 'shieldFull' : 'shieldEmpty',
+              isFull ? 'ui-icon shield-icon shield-icon-full' : 'ui-icon shield-icon',
+            ),
+          );
+        }
+        hudShields.replaceChildren(...shieldIcons);
+        hudShields.setAttribute('aria-label', `${run.shields} of 3 shields remaining`);
+        lastHudShields = run.shields;
+      }
 
-      const muteIcon = state.muted ? '🔇' : '🔊';
-      playMuteBtn.textContent = muteIcon;
-      playMuteBtn.setAttribute('aria-label', state.muted ? 'Unmute sound' : 'Mute sound');
+      if (lastHudMuted !== state.muted) {
+        setMuteButton(playMuteBtn, state.muted);
+        lastHudMuted = state.muted;
+      }
     },
     setPadTier(tier: TierId) {
       const maxFactor = TIER_CONFIGS[tier].maxFactor;
