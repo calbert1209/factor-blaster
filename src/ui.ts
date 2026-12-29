@@ -142,6 +142,9 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
     btn.addEventListener('click', () => {
       pendingAvatar = avatarId;
       syncAvatarButtons();
+      if (formMode === 'edit' && editingProfileId) {
+        callbacks.onUpdateProfile(editingProfileId, latestActiveProfile.name, avatarId);
+      }
     });
     avatarButtons.set(avatarId, btn);
     avatarPicker.append(btn);
