@@ -27,7 +27,7 @@ function makeAsteroid(id: number, product: number, yNorm: number): Asteroid {
 describe('math', () => {
   it('precomputes exact distinct product pools per tier', () => {
     expect(getProductPool('starter').map((p) => p.product)).toEqual([
-      4, 6, 8, 9, 10, 12, 15, 16, 20, 25,
+      4, 6, 8, 9, 10, 12, 14, 15, 16, 18, 20, 21, 24, 25, 27, 28, 30, 32, 35, 36, 40, 45,
     ]);
     expect(getProductPool('core')).toHaveLength(31);
     expect(getProductPool('custom')).toHaveLength(53);
@@ -63,7 +63,9 @@ describe('math', () => {
     expect(isValidFactorForTier(1, 'starter')).toBe(false);
     expect(isValidFactorForTier(2, 'starter')).toBe(true);
     expect(isValidFactorForTier(5, 'starter')).toBe(true);
-    expect(isValidFactorForTier(6, 'starter')).toBe(false);
+    expect(isValidFactorForTier(6, 'starter')).toBe(true);
+    expect(isValidFactorForTier(9, 'starter')).toBe(true);
+    expect(isValidFactorForTier(10, 'starter')).toBe(false);
     expect(isValidFactorForTier(9, 'core')).toBe(true);
     expect(isValidFactorForTier(10, 'core')).toBe(false);
     expect(isValidFactorForTier(12, 'custom')).toBe(true);
@@ -83,7 +85,8 @@ describe('math', () => {
   });
 
   it('returns canonical sample factors within the requested tier', () => {
-    expect(getSampleFactors(12, 'starter')).toEqual([3, 4]);
+    expect(getSampleFactors(12, 'starter')).toEqual([2, 6]);
+    expect(getSampleFactors(45, 'starter')).toEqual([5, 9]);
     expect(getSampleFactors(12, 'custom')).toEqual([2, 6]);
     expect(getSampleFactors(24, 'custom', [8])).toEqual([3, 8]);
     expect(getSampleFactors(13)).toBeNull();

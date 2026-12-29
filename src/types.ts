@@ -8,7 +8,8 @@ export interface TierConfig {
   readonly id: TierId;
   readonly label: string;
   readonly minFactor: 2;
-  readonly maxFactor: 5 | 9 | 12;
+  readonly maxFactor: 9 | 12;
+  readonly maxTableRow: 5 | 9 | 12;
   readonly baseFallSpeedPxPerSec: number;
   readonly baseSpawnIntervalMs: number;
 }
@@ -18,7 +19,8 @@ export const TIER_CONFIGS: Record<TierId, TierConfig> = {
     id: 'starter',
     label: 'Starter (2–5)',
     minFactor: 2,
-    maxFactor: 5,
+    maxFactor: 9,
+    maxTableRow: 5,
     baseFallSpeedPxPerSec: 34,
     baseSpawnIntervalMs: 3600,
   },
@@ -27,6 +29,7 @@ export const TIER_CONFIGS: Record<TierId, TierConfig> = {
     label: 'Core (2–9)',
     minFactor: 2,
     maxFactor: 9,
+    maxTableRow: 9,
     baseFallSpeedPxPerSec: 38,
     baseSpawnIntervalMs: 3300,
   },
@@ -35,6 +38,7 @@ export const TIER_CONFIGS: Record<TierId, TierConfig> = {
     label: 'Custom (2–12)',
     minFactor: 2,
     maxFactor: 12,
+    maxTableRow: 12,
     baseFallSpeedPxPerSec: 40,
     baseSpawnIntervalMs: 3100,
   },

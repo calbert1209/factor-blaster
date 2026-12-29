@@ -260,7 +260,7 @@ export function createUI(root: HTMLElement, callbacks: UICallbacks): GameUI {
     const btn = el('button', 'tier-btn');
     btn.type = 'button';
     const labelEl = el('strong', undefined, cfg.label.split(' ')[0]);
-    const rangeEl = el('span', undefined, `2–${cfg.maxFactor}`);
+    const rangeEl = el('span', undefined, `2–${cfg.maxTableRow}`);
     const bestEl = el('span', undefined, 'Best: 0');
     btn.append(labelEl, rangeEl, bestEl);
     btn.addEventListener('click', () => callbacks.onSelectTier(tierId));

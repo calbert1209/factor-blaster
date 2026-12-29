@@ -89,9 +89,9 @@ describe('engine', () => {
     const profile = createDefaultProfile();
     const state = {
       ...createRunState('starter'),
-      asteroids: [withAsteroid(12, 0.5, 1)],
+      asteroids: [withAsteroid(20, 0.5, 1)],
     };
-    const res = submitFactorPair(state, profile, 2, 6, LAYOUT);
+    const res = submitFactorPair(state, profile, 2, 10, LAYOUT);
     expect(res.outcome).toBe('ignored');
     expect(res.state.asteroids).toHaveLength(1);
   });

@@ -928,10 +928,6 @@ input:focus-visible {
   touch-action: manipulation;
 }
 
-.factor-pad[data-tier='starter'] .pad-key-clear {
-  grid-column: span 2;
-}
-
 .pad-key {
   min-height: 44px;
   border-radius: var(--radius-md);

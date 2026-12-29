@@ -7,9 +7,9 @@ import {
   type TierId,
 } from './types';
 
-function buildProductPool(maxFactor: number): readonly ProductEntry[] {
+function buildProductPool(maxRow: number, maxFactor: number): readonly ProductEntry[] {
   const byProduct = new Map<number, [number, number]>();
-  for (let a = 2; a <= maxFactor; a++) {
+  for (let a = 2; a <= maxRow; a++) {
     for (let b = a; b <= maxFactor; b++) {
       const product = a * b;
       if (!byProduct.has(product)) {
@@ -43,9 +43,9 @@ function buildCustomProductPool(customRows: readonly TableRow[]): readonly Produ
 }
 
 const PRODUCT_POOLS: Record<TierId, readonly ProductEntry[]> = {
-  starter: buildProductPool(TIER_CONFIGS.starter.maxFactor),
-  core: buildProductPool(TIER_CONFIGS.core.maxFactor),
-  custom: buildProductPool(TIER_CONFIGS.custom.maxFactor),
+  starter: buildProductPool(TIER_CONFIGS.starter.maxTableRow, TIER_CONFIGS.starter.maxFactor),
+  core: buildProductPool(TIER_CONFIGS.core.maxTableRow, TIER_CONFIGS.core.maxFactor),
+  custom: buildProductPool(TIER_CONFIGS.custom.maxTableRow, TIER_CONFIGS.custom.maxFactor),
 };
 
 const FULL_SAMPLE_MAP = new Map<number, [number, number]>(
